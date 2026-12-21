@@ -235,11 +235,25 @@ const loginWithPassword = async (req, res, body) => {
     if (!checkAccount(res, customer, true)) return
 
     // Talent manual registrations must verify their mobile number first (verify-otp / resend-otp);
-    // organizations have no OTP step
+    // organizations have no OTP step. An OTP is sent here too (unless one was sent less than 30 seconds ago);
+    // the app verifies it with POST /login/verify-otp, which activates the account and logs the talent in.
     if (customer.customerType === '1' && customer.mobileNumber && !customer.isMobileVerified) {
-        return sendError(res, 403, 'Please verify your mobile number to continue.', 'mobile_number', {
+        const recentOtp = customer.mobileOtp && customer.otpResendWaitSeconds > 0
+        const otp = recentOtp ? null : generateOtp()
+        if (otp) {
+            await registerModel.saveMobileOtp(customer.customerId, hashOtp(otp))
+            logger.info('Login OTP sent for mobile verification', { customerId: customer.customerId })
+        }
+
+        return sendError(res, 403, otp
+            ? 'Please verify your mobile number to continue. An OTP has been sent to your mobile number.'
+            : 'Please verify your mobile number to continue. Use the OTP already sent to your mobile number.', 'mobile_number', {
             customer_id: customer.customerId,
             is_mobile_verified: false,
+            otp_sent: Boolean(otp),
+            otp_expires_in_minutes: registerModel.OTP_EXPIRY_MINUTES,
+            resend_after_seconds: otp ? loginModel.OTP_RESEND_SECONDS : customer.otpResendWaitSeconds,
+            ...(otp ? otpForResponse(otp) : {}),
         })
     }
 
