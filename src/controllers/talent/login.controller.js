@@ -109,18 +109,22 @@ const verifyOtpSchema = z.strictObject({
     otp: z.string({ error: 'OTP is required' }).trim().regex(/^\d{6}$/, 'Enter the 6-digit OTP'),
 })
 
+// Every login error carries data.mobile_number: the mobile number the request was sent with, or the account's
+// mobile number once the password / social token is verified (never from a wrong password, so it cannot be
+// used to look up someone's number by email). Empty when not known.
 const sendError = (res, status, message, field = null, data) => {
-    return res.status(status).json({ success: false, message, field, ...(data ? { data } : {}) })
+    return res.status(status).json({
+        success: false,
+        message,
+        field,
+        data: { mobile_number: res.locals.mobileNumber || '', ...data },
+    })
 }
 
 const sendBadRequest = (res, error) => {
     const issue = error.issues[0]
     const field = issue.path.length ? issue.path.join('.') : null
-    return res.status(400).json({
-        success: false,
-        message: field ? withFieldName(fieldLabel(issue.path), issue.message) : issue.message,
-        field,
-    })
+    return sendError(res, 400, field ? withFieldName(fieldLabel(issue.path), issue.message) : issue.message, field)
 }
 
 const handleServerError = (res, error, action) => {
@@ -181,6 +185,7 @@ const sendLoginSuccess = async (req, res, customer, method, remember, extra) => 
         success: true,
         message: 'Logged in successfully',
         data: {
+            mobile_number: customer.mobileNumber,
             token: generateToken(customer.customerId, lifetime.expiresIn),
             token_expires_in_days: lifetime.days,
             customer: {
@@ -226,6 +231,7 @@ const loginWithPassword = async (req, res, body) => {
         return invalid()
     }
 
+    res.locals.mobileNumber = customer.mobileNumber
     if (!checkAccount(res, customer, true)) return
 
     // Talent manual registrations must verify their mobile number first (verify-otp / resend-otp);
@@ -285,6 +291,7 @@ const loginWithSocial = async (req, res, body) => {
             ? `This ${providerName} account is not linked to your account. Please log in with your email / mobile.`
             : `No account found for this ${providerName} account. Please register first.`, 'id_token')
     }
+    res.locals.mobileNumber = customer.mobileNumber
     if (!checkAccount(res, customer)) return
 
     return sendLoginSuccess(req, res, customer, provider, body.remember_me)
@@ -296,6 +303,7 @@ const login = async (req, res) => {
     if (!result.success) return sendBadRequest(res, result.error)
 
     const body = result.data
+    res.locals.mobileNumber = body.email_or_mobile?.mobile
 
     try {
         if (body.login_type === 'password') return await loginWithPassword(req, res, body)
@@ -314,6 +322,7 @@ const verifyLoginOtp = async (req, res) => {
     if (!result.success) return sendBadRequest(res, result.error)
 
     const body = result.data
+    res.locals.mobileNumber = body.mobile_number.mobile
     const invalid = () => sendError(res, 400, 'Invalid or expired OTP', 'otp')
 
     try {
@@ -345,6 +354,7 @@ const resendLoginOtp = async (req, res) => {
     const result = resendOtpSchema.safeParse(req.body ?? {})
     if (!result.success) return sendBadRequest(res, result.error)
 
+    res.locals.mobileNumber = result.data.mobile_number.mobile
     try {
         return await sendOtp(res, result.data.mobile_number, 'A new OTP has been sent to your registered mobile number')
     } catch (error) {

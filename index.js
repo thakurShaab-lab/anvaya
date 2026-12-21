@@ -20,8 +20,12 @@ app.use(helmet())
 app.use(cors())
 app.use(express.json())
 app.use(express.urlencoded({ extended: true }))
-// Every JSON response: null values -> empty string
+// Every API response: HTTP 200 (success / errors are told by "success" in the body) and null values -> empty string.
+// Uploaded files (/uploads) keep their real status (e.g. 404 for a missing image).
 app.use((req, res, next) => {
+    if (req.path.startsWith('/uploads')) return next()
+
+    res.status = () => res
     const json = res.json.bind(res)
     res.json = (body) => json(convertNulls(body))
     next()
@@ -37,6 +41,7 @@ app.use(
         max: 300,
         standardHeaders: true,
         legacyHeaders: false,
+        message: { success: false, message: 'Too many requests. Please try again later.', field: null },
     })
 )
 
@@ -103,6 +108,7 @@ app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/portfolioMedia.r
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/portfolio.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/application.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/home.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/post.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/registrationFee.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/feePayment.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/masterData.routes'))
@@ -110,6 +116,24 @@ app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/verificati
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/project.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/applicant.routes'))
 
+
+// Unknown API path (instead of the HTML "Cannot POST" page)
+app.use((req, res) => {
+    if (req.path.startsWith('/uploads')) return res.status(404).end()
+    return res.json({ success: false, message: 'API not found', field: null })
+})
+
+// Errors outside the controllers, e.g. an invalid JSON body
+// eslint-disable-next-line no-unused-vars
+app.use((error, req, res, next) => {
+    let message = 'Something went wrong. Please try again later.'
+    if (error.type === 'entity.parse.failed') message = 'Invalid JSON in the request body'
+    else if (error.type === 'entity.too.large') message = 'The request body is too large'
+    else logger.error('Unhandled request error', { message: error.message })
+
+    res.statusCode = 200
+    return res.json(convertNulls({ success: false, message, field: null }))
+})
 
 const server = app.listen(env.port, '127.0.0.1', () => {
     logger.info(`Anvaya Backend APIs listening on port ${env.port} (${env.nodeEnv})`)

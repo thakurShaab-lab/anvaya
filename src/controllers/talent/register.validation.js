@@ -17,10 +17,17 @@ const customerType = z.preprocess(
     })
 )
 
-const deviceId = z.string().trim().min(1, 'Device ID is required.').max(255)
-    .regex(/^[A-Za-z0-9._:-]+$/, 'Device ID contains invalid characters')
-const appId = z.string().trim().min(1, 'App ID is required.').max(255)
-    .regex(/^[A-Za-z0-9._:-]+$/, 'App ID contains invalid characters')
+// app_id and device_id: the same rule for both. Any characters the app sends (IDs and push tokens can contain
+// / + = and spaces), up to 255, except invisible control characters; a number is accepted as text.
+const deviceValue = (label) => z.preprocess(
+    (value) => (typeof value === 'number' ? String(value) : value),
+    z.string({ error: `${label} is required.` }).trim()
+        .min(1, `${label} is required.`)
+        .max(255, `${label} must be at most 255 characters`)
+        .refine((value) => !/[\u0000-\u001f\u007f]/.test(value), `${label} contains invalid characters`)
+)
+const deviceId = deviceValue('Device ID')
+const appId = deviceValue('App ID')
 
 const fullName = z.string()
     .transform(cleanText)
