@@ -18,4 +18,8 @@ module.exports = {
     staticFileBaseUrl: process.env.STATIC_FILE_BASE_URL || '',
 
     logLevel: process.env.LOG_LEVEL || 'info',
+
+    // Comma-separated client IDs the Google / Apple identity tokens must be issued for
+    googleClientIds: (process.env.GOOGLE_CLIENT_IDS || '').split(',').map((id) => id.trim()).filter(Boolean),
+    appleClientIds: (process.env.APPLE_CLIENT_IDS || '').split(',').map((id) => id.trim()).filter(Boolean),
 }

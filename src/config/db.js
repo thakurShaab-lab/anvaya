@@ -14,6 +14,7 @@ const pool = mysql.createPool({
     charset: 'utf8mb4',
     dateStrings: true,
     connectTimeout: 10000,
+    allowPublicKeyRetrieval: true,
 });
 
 (async () => {

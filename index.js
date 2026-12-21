@@ -7,6 +7,7 @@ const rateLimit = require('express-rate-limit')
 require('dotenv').config({ quiet: true })
 const env = require('./src/config/env')
 const logger = require('./src/utils/logger')
+const { convertNulls } = require('./src/utils/convertNulls')
 require('./src/config/db')
 require('./src/config/drizzle')
 require('./src/config/zod')
@@ -19,6 +20,12 @@ app.use(helmet())
 app.use(cors())
 app.use(express.json())
 app.use(express.urlencoded({ extended: true }))
+// Every JSON response: null values -> empty string
+app.use((req, res, next) => {
+    const json = res.json.bind(res)
+    res.json = (body) => json(convertNulls(body))
+    next()
+})
 app.use(
     morgan('combined', {
         stream: { write: (message) => logger.info(message.trim()) },
@@ -85,8 +92,23 @@ app.get('/api', (req, res) => {
     })
 })
 
-
-
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/register.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/login.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/category.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/experience.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/achievement.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/password.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/socialLinks.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/portfolioMedia.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/portfolio.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/application.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/home.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/registrationFee.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/feePayment.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/masterData.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/verification.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/project.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/applicant.routes'))
 
 
 const server = app.listen(env.port, '127.0.0.1', () => {
