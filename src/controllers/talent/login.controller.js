@@ -174,8 +174,15 @@ const checkAccount = (res, customer, allowAwaitingOtp = false) => {
     return false
 }
 
-const sendLoginSuccess = async (req, res, customer, method, remember, extra) => {
-    await loginModel.recordLogin(customer.customerId, (req.ip || '').slice(0, 45), extra)
+// Every successful login saves the app_id / device_id it was sent from on the account, so the other APIs
+// (which check the account's app / device) work from the device the customer last logged in on
+const sendLoginSuccess = async (req, res, customer, method, body, extra) => {
+    const remember = body.remember_me
+    await loginModel.recordLogin(customer.customerId, (req.ip || '').slice(0, 45), {
+        ...extra,
+        appId: body.app_id,
+        deviceId: body.device_id,
+    })
     logger.info('Customer logged in', { customerId: customer.customerId, method })
 
     const lifetime = remember ? TOKEN_LIFETIME.remember : TOKEN_LIFETIME.session
@@ -257,7 +264,7 @@ const loginWithPassword = async (req, res, body) => {
         })
     }
 
-    return sendLoginSuccess(req, res, customer, 'password', body.remember_me)
+    return sendLoginSuccess(req, res, customer, 'password', body)
 }
 
 // Creates a 6-digit OTP for the mobile number and saves it (hashed) in wl_customers.mobile_otp.
@@ -308,7 +315,7 @@ const loginWithSocial = async (req, res, body) => {
     res.locals.mobileNumber = customer.mobileNumber
     if (!checkAccount(res, customer)) return
 
-    return sendLoginSuccess(req, res, customer, provider, body.remember_me)
+    return sendLoginSuccess(req, res, customer, provider, body)
 }
 
 // POST /login: login_type = password | otp | google | apple
@@ -351,7 +358,7 @@ const verifyLoginOtp = async (req, res) => {
 
         // The OTP was sent to this mobile number, so it is also verified now (a talent waiting for
         // verification becomes active); the used OTP is removed
-        return await sendLoginSuccess(req, res, customer, 'otp', body.remember_me, {
+        return await sendLoginSuccess(req, res, customer, 'otp', body, {
             ...(awaitingOtp(customer) ? { status: '1' } : {}),
             isMobileVerified: true,
             mobileOtp: null,

@@ -1,4 +1,4 @@
-const { mysqlTable, mysqlEnum, primaryKey, index, int, tinyint, decimal, varchar, text, date, datetime, json } = require("drizzle-orm/mysql-core");
+const { mysqlTable, mysqlEnum, primaryKey, index, int, tinyint, smallint, decimal, varchar, text, date, datetime, json } = require("drizzle-orm/mysql-core");
 const { sql } = require("drizzle-orm");
 
 const wlProjects = mysqlTable("wl_projects", {
@@ -8,6 +8,8 @@ const wlProjects = mysqlTable("wl_projects", {
 	projectName: varchar("project_name", { length: 150 }).notNull(),
 	categoryId: int("category_id", { unsigned: true }).notNull().references(() => wlTalentCategories.categoryId, { onDelete: "restrict", onUpdate: "cascade" } ),
 	description: text(),
+	openings: smallint({ unsigned: true }),
+	openingsRole: varchar("openings_role", { length: 50 }),
 	locationType: mysqlEnum("location_type", ['in_person','online','hybrid']),
 	city: varchar({ length: 100 }),
 	state: varchar({ length: 100 }),
@@ -22,11 +24,13 @@ const wlProjects = mysqlTable("wl_projects", {
 	gender: mysqlEnum(['any','female','male','other']).default('any').notNull(),
 	minExperienceYears: tinyint("min_experience_years", { unsigned: true }).default(0).notNull(),
 	restrictToSouthIndia: mysqlEnum("restrict_to_south_india", ['0','1']).default('0').notNull(),
+	otherCriteria: text("other_criteria"),
 	scoringCriteria: json("scoring_criteria"),
 	rules: text(),
 	isPaid: mysqlEnum("is_paid", ['0','1']),
 	applicationFee: decimal("application_fee", { precision: 10, scale: 2 }).default('0.00').notNull(),
 	refundIfRejected: mysqlEnum("refund_if_rejected", ['0','1']).default('0').notNull(),
+	talentPayment: decimal("talent_payment", { precision: 10, scale: 2 }),
 	status: mysqlEnum(['draft','published','closed']).default('draft').notNull(),
 	publishedAt: datetime("published_at", { mode: 'string'}),
 	createdAt: datetime("created_at", { mode: 'string'}).default(sql`(CURRENT_TIMESTAMP)`).notNull(),

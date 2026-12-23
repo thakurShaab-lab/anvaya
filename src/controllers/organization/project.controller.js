@@ -120,6 +120,9 @@ const basicInfoSchema = z.strictObject({
     project_name: text('Project name', 3, 150),
     category_id: id('Category ID'),
     description: optionalText('Description', 2000),
+    // "Openings: 12 dancers" (optional)
+    openings: z.preprocess(blankToUndefined, integer('Openings', 1, 10000).optional()).transform((value) => value ?? null),
+    openings_role: optionalText('Openings role', 50),
 })
 
 // Step 2: Location & Date
@@ -161,6 +164,8 @@ const eligibilitySchema = z.strictObject({
     skill_ids: idList('Skills', 20)
         .refine((ids) => new Set(ids).size === ids.length, 'The same skill is selected more than once'),
     restrict_to_south_india: flag('Restrict to South India'),
+    // Extra eligibility lines, one per line (e.g. "Available for rehearsals 1-9 Jan"), optional
+    other_criteria: optionalText('Other criteria', 1000),
 }).refine((data) => data.min_age <= data.max_age, { path: ['max_age'], message: 'Maximum age cannot be less than the minimum age' })
 
 // Step 4: Audition Rounds
@@ -217,6 +222,11 @@ const feeSchema = z.strictObject({
         z.string().trim().regex(/^\d{1,6}(\.\d{1,2})?$/, 'Enter a valid fee per applicant (up to 2 decimals)').transform(Number).optional()
     ),
     refund_if_rejected: flag('Refund if application rejected'),
+    // What the selected talent is paid ("Paid · ₹25,000"); empty / 0 = unpaid (optional)
+    talent_payment: z.preprocess(
+        (value) => numberToString(blankToUndefined(value)),
+        z.string().trim().regex(/^\d{1,8}(\.\d{1,2})?$/, 'Enter a valid talent payment (up to 2 decimals)').transform(Number).optional()
+    ),
 }).superRefine((data, ctx) => {
     if (data.is_paid === '1' && !(data.application_fee >= 1 && data.application_fee <= 100000)) {
         ctx.addIssue({ code: 'custom', path: ['application_fee'], message: 'Fee per applicant must be between 1 and 100000 for a paid project' })
@@ -339,6 +349,8 @@ const projectData = async (req, project) => {
             category_id: project.categoryId,
             category_name: project.categoryName,
             description: project.description,
+            openings: project.openings,
+            openings_role: project.openingsRole,
         },
         location: {
             location_type: project.locationType,
@@ -356,6 +368,7 @@ const projectData = async (req, project) => {
             min_experience_years: project.minExperienceYears,
             skills: project.skills.map((skill) => ({ skill_id: skill.skillId, skill_name: skill.skillName })),
             restrict_to_south_india: project.restrictToSouthIndia === '1',
+            other_criteria: project.otherCriteria,
         },
         audition: {
             rounds: project.rounds.map((round) => ({
@@ -384,6 +397,7 @@ const projectData = async (req, project) => {
             is_paid: project.isPaid === null ? null : project.isPaid === '1',
             application_fee: Number(project.applicationFee),
             refund_if_rejected: project.refundIfRejected === '1',
+            talent_payment: project.talentPayment === null ? null : Number(project.talentPayment),
         },
         checklist: { ...steps, rounds_count: project.rounds.length },
         is_ready_to_publish: Object.values(steps).every(Boolean),
@@ -468,6 +482,8 @@ const saveBasicInfo = async (req, res) => {
             projectName: data.project_name,
             categoryId: data.category_id,
             description: data.description,
+            openings: data.openings,
+            openingsRole: data.openings ? data.openings_role : null,
         }
         if (cover) {
             const saved = await writeFile(COVER_IMAGE_DIR, req.file.buffer, cover.extension)
@@ -545,6 +561,7 @@ const saveEligibility = async (req, res) => {
             gender: data.gender,
             minExperienceYears: data.min_experience_years,
             restrictToSouthIndia: data.restrict_to_south_india,
+            otherCriteria: data.other_criteria,
         }, 'skills', data.skill_ids.map((skillId) => ({ skillId })))
         if (!saved) return editingClosed(res)
 
@@ -621,6 +638,7 @@ const saveFee = async (req, res) => {
             isPaid: data.is_paid,
             applicationFee: paid ? data.application_fee.toFixed(2) : '0.00',
             refundIfRejected: paid ? data.refund_if_rejected : '0',
+            talentPayment: data.talent_payment ? data.talent_payment.toFixed(2) : null,
         })
         if (!saved) return editingClosed(res)
 
@@ -796,6 +814,8 @@ module.exports = {
     closeProject,
     // Shared with the applicants APIs
     fields: { id, integer, optionalText, choice, withDefault, baseFields },
+    projectStage,
+    STAGE_LABELS,
     sendError,
     sendBadRequest,
     handleServerError,

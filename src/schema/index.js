@@ -28,6 +28,7 @@ module.exports = {
   ...require("./wl-project-skills"),
   ...require("./wl-projects"),
   ...require("./wl-registration-fees"),
+  ...require("./wl-saved-projects"),
   ...require("./wl-site-settings"),
   ...require("./wl-specializations"),
   ...require("./wl-talent-categories"),

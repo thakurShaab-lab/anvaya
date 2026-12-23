@@ -221,4 +221,4 @@ const getHomePage = async (req, res) => {
     }
 }
 
-module.exports = { getHomePage }
+module.exports = { getHomePage, IMAGE_DIRS, resolveImages, projectData }

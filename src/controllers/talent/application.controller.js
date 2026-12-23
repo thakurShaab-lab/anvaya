@@ -126,4 +126,4 @@ const applyToProject = async (req, res) => {
     }
 }
 
-module.exports = { applyToProject }
+module.exports = { applyToProject, SOUTH_INDIA_STATES, eligibilityProblem }

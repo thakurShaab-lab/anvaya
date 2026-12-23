@@ -109,6 +109,8 @@ app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/portfolio.routes
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/application.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/home.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/post.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/opportunity.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/organization.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/registrationFee.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/feePayment.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/masterData.routes'))

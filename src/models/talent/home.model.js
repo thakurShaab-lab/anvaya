@@ -223,6 +223,11 @@ const listLatestResults = async () => {
 }
 
 module.exports = {
+    // Shared with the Explore Opportunities list (opportunity.model.js)
+    applicantsCount,
+    firstAuditionDate,
+    openProject,
+    projectFields,
     findTalent,
     listBanners,
     listRecommendedProjects,

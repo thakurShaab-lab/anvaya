@@ -33,12 +33,10 @@ async function resolveMediaUrl(req, dir, filename, noImagePath, externalBaseUrl)
   return exists ? remoteUrl : noImagePath
 }
 
-// "No image" picture (uploads/no_image.png on the file server)
-const NO_IMAGE_FILE = "no_image.png"
+// "No image" picture (/uploads/settings/no_image.png on the server)
+const NO_IMAGE_URL = "https://anvaya.weblink4you.com/uploads/settings/no_image.png"
 
-const noImageUrl = () => (env.staticFileBaseUrl
-  ? `${env.staticFileBaseUrl.replace(/\/+$/, "")}/${NO_IMAGE_FILE}`
-  : null)
+const noImageUrl = () => NO_IMAGE_URL
 
 // For image fields: the image URL, or the "no image" picture when there is no file or it does not exist
 const resolveImageUrl = (req, dir, filename) =>
