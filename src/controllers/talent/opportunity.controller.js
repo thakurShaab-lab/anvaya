@@ -140,7 +140,7 @@ const listOpportunities = async (req, res) => {
 
         // Badge on the filter button: filters chosen in the Filters sheet (not search, chips or sort)
         const appliedFilters = [data.state, filters.projectType, data.audition_month, data.deadline_days,
-            data.min_age || data.max_age, data.eligible_only, data.free_only, data.organization].filter(Boolean).length
+        data.min_age || data.max_age, data.eligible_only, data.free_only, data.organization].filter(Boolean).length
 
         return res.status(200).json({
             success: true,
@@ -175,9 +175,9 @@ const listOpportunities = async (req, res) => {
                     ],
                     audition_months: options.auditionMonths.map((month) => ({ value: month, label: monthLabel(month) })),
                     deadline_days: [
-                        { value: 7, label: 'Next 7 days' },
-                        { value: 14, label: 'Next 14 days' },
-                        { value: 30, label: 'Next 30 days' },
+                        { value: '7', label: 'Next 7 days' },
+                        { value: '14', label: 'Next 14 days' },
+                        { value: '30', label: 'Next 30 days' },
                     ],
                     sort: [
                         { value: 'popularity', label: 'Popularity' },
@@ -236,7 +236,7 @@ const getOpportunityDetails = async (req, res) => {
         return res.status(200).json({
             success: true,
             message: 'Project details fetched successfully',
-            data: {
+            detail: {
                 project_id: project.projectId,
                 project_name: project.projectName,
                 cover_image: image(IMAGE_DIRS.project, project.coverImage),

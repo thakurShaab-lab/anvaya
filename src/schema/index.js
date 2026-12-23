@@ -6,6 +6,7 @@ module.exports = {
   ...require("./wl-admin-sections"),
   ...require("./wl-cms-pages"),
   ...require("./wl-customer-documents"),
+  ...require("./wl-customer-follows"),
   ...require("./wl-customers"),
   ...require("./wl-customers-achievement"),
   ...require("./wl-customers-address-book"),
