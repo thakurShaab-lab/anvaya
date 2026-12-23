@@ -421,9 +421,9 @@ const checkCoverImage = async (file) => {
 
     const { width, height } = await sharp(file.buffer).metadata().catch(() => ({}))
     if (!width || !height) return { error: 'Cover image must be a valid PNG, JPG or WEBP image' }
-    if (width < COVER_MIN_WIDTH) return { error: `Cover image must be at least ${COVER_MIN_WIDTH}px wide` }
+    // if (width < COVER_MIN_WIDTH) return { error: `Cover image must be at least ${COVER_MIN_WIDTH}px wide` }
     // 16:9, allowing 5% for rounding / cropping
-    if (Math.abs(width / height - 16 / 9) > (16 / 9) * 0.05) return { error: 'Cover image must be 16:9 (for example 1920x1080)' }
+    // if (Math.abs(width / height - 16 / 9) > (16 / 9) * 0.05) return { error: 'Cover image must be 16:9 (for example 1920x1080)' }
 
     return { extension }
 }

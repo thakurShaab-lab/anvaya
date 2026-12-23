@@ -1,7 +1,7 @@
 const { z } = require('zod')
 const logger = require('../../utils/logger')
 const { fieldLabel, withFieldName } = require('../../utils/validationError')
-const { resolveImageUrl } = require('../../utils/mediaUrl')
+const { resolveCategoryIconUrl } = require('../../utils/mediaUrl')
 const categoryModel = require('../../models/talent/category.model')
 const { appId, deviceId, idList } = require('./register.validation')
 
@@ -15,8 +15,6 @@ const talentSkillListSchema = z.strictObject({
     device_id: deviceId,
     category_id: idList('Category ID'),
 })
-
-const TALENT_CATEGORY_ICON_DIR = 'talent_categories'
 
 const sendBadRequest = (res, error) => {
     const issue = error.issues[0]
@@ -55,7 +53,7 @@ const listTalentCategories = async (req, res) => {
                 category_id: category.categoryId,
                 category_name: category.categoryName,
                 category_icon: category.categoryIcon || null,
-                category_icon_url: await resolveImageUrl(req, TALENT_CATEGORY_ICON_DIR, category.categoryIcon),
+                category_icon_url: await resolveCategoryIconUrl(req, category.categoryIcon),
             }))),
         })
     } catch (error) {

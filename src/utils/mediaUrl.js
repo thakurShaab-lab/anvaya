@@ -42,4 +42,6 @@ const noImageUrl = () => NO_IMAGE_URL
 const resolveImageUrl = (req, dir, filename) =>
   resolveMediaUrl(req, dir, filename, noImageUrl(), env.staticFileBaseUrl)
 
-module.exports = { resolveMediaUrl, resolveImageUrl, noImageUrl }
+const resolveCategoryIconUrl = (req, filename) => resolveImageUrl(req, "categories", filename)
+
+module.exports = { resolveMediaUrl, resolveImageUrl, resolveCategoryIconUrl, noImageUrl }
