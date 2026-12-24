@@ -66,6 +66,12 @@ const saveSchema = z.strictObject({
     ),
 })
 
+const savedListSchema = z.strictObject({
+    ...baseFields,
+    page: withDefault('1', integer('Page', 1, 100000)),
+    limit: withDefault('20', integer('Limit', 1, 50)),
+})
+
 // Link the app shares (Share button); the web page / app link at this address opens the project
 const shareUrl = (projectId) => `${env.shareBaseUrl}/project/${projectId}`
 
@@ -362,4 +368,53 @@ const saveOpportunity = async (req, res) => {
     }
 }
 
-module.exports = { listOpportunities, getOpportunityDetails, saveOpportunity }
+// POST /opportunity/saved: the Saved screen (Remove / Undo use POST /opportunity/save, Apply uses POST /project/apply)
+const listSavedOpportunities = async (req, res) => {
+    const result = savedListSchema.safeParse(req.body ?? {})
+    if (!result.success) return sendBadRequest(res, result.error)
+    const data = result.data
+
+    try {
+        const talent = await findTalent(req, res, data)
+        if (!talent) return
+
+        const inSouthIndia = SOUTH_INDIA_STATES.includes(String(talent.state || '').trim().toLowerCase())
+        const { rows, total } = await opportunityModel.listSaved(talent, inSouthIndia, {
+            limit: data.limit,
+            offset: (data.page - 1) * data.limit,
+        })
+
+        const image = await resolveImages(req, rows.flatMap((project) => [
+            [IMAGE_DIRS.project, project.coverImage],
+            [IMAGE_DIRS.customer, project.organizationLogo],
+        ]))
+
+        return res.status(200).json({
+            success: true,
+            message: total ? 'Saved opportunities fetched successfully' : 'No saved opportunities',
+            data: {
+                // "3 items"
+                total,
+                page: data.page,
+                limit: data.limit,
+                total_pages: Math.ceil(total / data.limit),
+                opportunities: rows.map((project) => ({
+                    ...projectData(image)(project),
+                    // Closed or past the deadline: still listed, but cannot be applied to
+                    is_open: project.isOpen,
+                    days_left: project.isOpen ? Math.max(project.daysLeft, 0) : 0,
+                    is_eligible: project.isEligible,
+                    can_apply: project.isOpen && !project.hasApplied && project.isEligible,
+                    talent_payment: talentPayment(project.talentPayment),
+                    is_saved: true,
+                    saved_at: project.savedAt,
+                    share_url: shareUrl(project.projectId),
+                })),
+            },
+        })
+    } catch (error) {
+        return handleServerError(res, error, 'Saved opportunities')
+    }
+}
+
+module.exports = { listOpportunities, getOpportunityDetails, saveOpportunity, listSavedOpportunities }

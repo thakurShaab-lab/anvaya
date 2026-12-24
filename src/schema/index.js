@@ -4,6 +4,7 @@ module.exports = {
   ...require("./wl-admin-allowed-sections"),
   ...require("./wl-admin-password-resets"),
   ...require("./wl-admin-sections"),
+  ...require("./wl-application-files"),
   ...require("./wl-cms-pages"),
   ...require("./wl-customer-documents"),
   ...require("./wl-customer-follows"),

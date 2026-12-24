@@ -1,4 +1,4 @@
-const { and, count, desc, eq, inArray } = require('drizzle-orm')
+const { and, count, desc, eq, inArray, sql } = require('drizzle-orm')
 const db = require('../../config/drizzle')
 const { wlCustomers } = require('../../schema/wl-customers')
 const { wlCustomerFollows } = require('../../schema/wl-customer-follows')
@@ -91,8 +91,11 @@ const visiblePostsCount = (talentId, { isOwnProfile, following }) => {
     ))
 }
 
-// Projects the talent has applied to
-const projectsCount = (talentId) => countRows(wlProjectApplications, eq(wlProjectApplications.customerId, talentId))
+// Projects the talent has applied to (submitted, not a draft)
+const projectsCount = (talentId) => countRows(wlProjectApplications, and(
+    eq(wlProjectApplications.customerId, talentId),
+    sql`${wlProjectApplications.status} <> 'draft'`,
+))
 
 const awardsCount = (talentId) => countRows(wlCustomersAchievement, eq(wlCustomersAchievement.customerId, talentId))
 

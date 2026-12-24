@@ -28,9 +28,13 @@ const findProject = async (projectId, customerId) => {
     return project || null
 }
 
+// Applications the organization sees: submitted (not a draft) and free or paid (not waiting for the fee payment)
+const submittedApplication = sql`(${wlProjectApplications.status} <> 'draft' AND ${wlProjectApplications.paymentStatus} <> 'pending')`
+
 // filters: search, categoryId, skillId, minAge, maxAge, state, city, status
 const filterConditions = (projectId, filters) => [
     eq(wlProjectApplications.projectId, projectId),
+    submittedApplication,
     filters.status ? eq(wlProjectApplications.status, filters.status) : undefined,
     filters.search ? sql`${applicantName} LIKE ${`%${filters.search.replace(/[\\%_]/g, '\\$&')}%`}` : undefined,
     filters.categoryId ? sql`FIND_IN_SET(${filters.categoryId}, ${wlPortfolio.skillCatId})` : undefined,
@@ -95,7 +99,7 @@ const countByStatus = async (projectId) => {
             rejected: sql`COALESCE(SUM(${wlProjectApplications.status} = 'rejected'), 0)`.mapWith(Number),
         })
         .from(wlProjectApplications)
-        .where(eq(wlProjectApplications.projectId, projectId))
+        .where(and(eq(wlProjectApplications.projectId, projectId), submittedApplication))
 
     return counts
 }
@@ -106,7 +110,11 @@ const findApplicantStates = async (projectId) => {
         .selectDistinct({ state: wlCustomers.state })
         .from(wlProjectApplications)
         .innerJoin(wlCustomers, eq(wlCustomers.customerId, wlProjectApplications.customerId))
-        .where(and(eq(wlProjectApplications.projectId, projectId), sql`${wlCustomers.state} IS NOT NULL AND ${wlCustomers.state} <> ''`))
+        .where(and(
+            eq(wlProjectApplications.projectId, projectId),
+            submittedApplication,
+            sql`${wlCustomers.state} IS NOT NULL AND ${wlCustomers.state} <> ''`,
+        ))
         .orderBy(asc(wlCustomers.state))
 
     return rows.map((row) => row.state)
@@ -127,7 +135,11 @@ const findApplication = async (applicationId, projectId) => {
     const [application] = await db
         .select({ applicationId: wlProjectApplications.applicationId, status: wlProjectApplications.status })
         .from(wlProjectApplications)
-        .where(and(eq(wlProjectApplications.applicationId, applicationId), eq(wlProjectApplications.projectId, projectId)))
+        .where(and(
+            eq(wlProjectApplications.applicationId, applicationId),
+            eq(wlProjectApplications.projectId, projectId),
+            submittedApplication,
+        ))
         .limit(1)
 
     return application || null

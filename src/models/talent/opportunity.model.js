@@ -150,4 +150,35 @@ const setSaved = async (talentId, projectId, save) => {
         .where(and(eq(wlSavedProjects.customerId, talentId), eq(wlSavedProjects.projectId, projectId)))
 }
 
-module.exports = { listOpportunities, findFilterOptions, findOpportunity, setSaved }
+// Saved screen: the talent's saved projects that are still visible (published or closed, organization active),
+// last saved first, paged
+const listSaved = async (talent, inSouthIndia, { limit, offset }) => {
+    const where = and(
+        eq(wlSavedProjects.customerId, talent.customerId),
+        sql`${wlProjects.status} IN ('published', 'closed')`,
+        eq(wlCustomers.status, '1'),
+    )
+    const savedJoin = (query) => query
+        .from(wlSavedProjects)
+        .innerJoin(wlProjects, eq(wlProjects.projectId, wlSavedProjects.projectId))
+        .innerJoin(wlCustomers, eq(wlCustomers.customerId, wlProjects.customerId))
+
+    const [rows, [{ total }]] = await Promise.all([
+        savedJoin(db.select({
+            ...projectFields(talent.customerId),
+            talentPayment: wlProjects.talentPayment,
+            isOpen: sql`(${wlProjects.status} = 'published' AND ${wlProjects.applicationDeadline} > NOW())`.mapWith((value) => Number(value) === 1),
+            isEligible: sql`(${eligibleFor(talent, inSouthIndia)})`.mapWith((value) => Number(value) === 1),
+            savedAt: wlSavedProjects.createdAt,
+        }))
+            .leftJoin(wlTalentCategories, eq(wlTalentCategories.categoryId, wlProjects.categoryId))
+            .where(where)
+            .orderBy(desc(wlSavedProjects.createdAt), desc(wlSavedProjects.savedProjectId))
+            .limit(limit)
+            .offset(offset),
+        savedJoin(db.select({ total: sql`COUNT(*)`.mapWith(Number) })).where(where),
+    ])
+    return { rows, total }
+}
+
+module.exports = { listOpportunities, findFilterOptions, findOpportunity, setSaved, listSaved }

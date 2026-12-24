@@ -142,4 +142,4 @@ const saveSocialLinks = async (req, res) => {
     }
 }
 
-module.exports = { PLATFORMS, toUrl, saveSocialLinks }
+module.exports = { PLATFORMS, toUrl, linkField, saveSocialLinks }

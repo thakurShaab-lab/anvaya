@@ -256,7 +256,9 @@ const listProjects = async (customerId, { tab, search, limit, offset }) => db
         auditionDatePassed: sql`${auditionDatePassed}`.mapWith((value) => Number(value) === 1),
         deadlinePassed: sql`COALESCE(${wlProjects.applicationDeadline} <= NOW(), 0)`.mapWith((value) => Number(value) === 1),
         roundsCount: sql`(SELECT COUNT(*) FROM wl_project_rounds AS project_round WHERE project_round.project_id = wl_projects.project_id)`.mapWith(Number),
-        applicantsCount: sql`(SELECT COUNT(*) FROM wl_project_applications AS application WHERE application.project_id = wl_projects.project_id)`.mapWith(Number),
+        // Not drafts, not waiting for the fee payment
+        applicantsCount: sql`(SELECT COUNT(*) FROM wl_project_applications AS application WHERE application.project_id = wl_projects.project_id
+            AND application.status <> 'draft' AND application.payment_status <> 'pending')`.mapWith(Number),
         shortlistedCount: sql`(SELECT COUNT(*) FROM wl_project_applications AS application
             WHERE application.project_id = wl_projects.project_id AND application.status = 'shortlisted')`.mapWith(Number),
         createdAt: wlProjects.createdAt,

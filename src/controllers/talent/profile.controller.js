@@ -17,6 +17,15 @@ const talentSchema = z.strictObject({
     talent_id: id('Talent ID'),
 })
 
+// Follow and unfollow are one API: is_following = 1 follows, 0 unfollows
+const followSchema = talentSchema.extend({
+    is_following: z.preprocess(
+        (value) => (value === undefined || value === '' ? undefined : String(value).trim().toLowerCase()),
+        z.enum(['1', '0', 'true', 'false'], { error: (issue) => (issue.input === undefined ? 'Is following is required' : 'Is following must be 1 or 0') })
+            .transform((value) => value === '1' || value === 'true')
+    ),
+})
+
 // Not available yet: no subscription table
 const IS_PREMIUM = false
 
@@ -28,8 +37,8 @@ const fileUrl = (req, filename) => resolveMediaUrl(req, PORTFOLIO_MEDIA_DIR, fil
 
 // Checks the request and the logged-in talent (token, type, status, app / device).
 // Returns the parsed data, or null when the error is already sent.
-const checkRequest = async (req, res) => {
-    const result = talentSchema.safeParse(req.body ?? {})
+const checkRequest = async (req, res, schema) => {
+    const result = schema.safeParse(req.body ?? {})
     if (!result.success) {
         sendBadRequest(res, result.error)
         return null
@@ -58,7 +67,7 @@ const checkRequest = async (req, res) => {
 // POST /talent/profile: a talent's profile as seen by the logged-in talent (also works for their own profile)
 const getTalentProfile = async (req, res) => {
     try {
-        const data = await checkRequest(req, res)
+        const data = await checkRequest(req, res, talentSchema)
         if (!data) return null
 
         const talent = await profileModel.findTalent(data.talent_id)
@@ -151,19 +160,21 @@ const getTalentProfile = async (req, res) => {
     }
 }
 
-// Follow / unfollow: the same checks, then the action; returns the new status and counts
-const changeFollow = (action) => async (req, res) => {
+// POST /talent/follow: follow (is_following = 1) or unfollow (is_following = 0) a talent; returns the new status and counts
+const setFollow = async (req, res) => {
     try {
-        const data = await checkRequest(req, res)
+        const data = await checkRequest(req, res, followSchema)
         if (!data) return null
 
+        const following = data.is_following
+        const action = following ? 'follow' : 'unfollow'
         if (data.talent_id === data.customer_id) {
             return sendError(res, 400, `You cannot ${action} your own profile`, 'talent_id')
         }
         const talent = await profileModel.findTalent(data.talent_id)
         if (!talent) return sendError(res, 404, 'Talent not found', 'talent_id')
 
-        if (action === 'follow') {
+        if (following) {
             if (!(await profileModel.follow(data.customer_id, talent.customerId))) {
                 return sendError(res, 409, 'You are already following this talent', 'talent_id')
             }
@@ -171,7 +182,6 @@ const changeFollow = (action) => async (req, res) => {
             return sendError(res, 409, 'You are not following this talent', 'talent_id')
         }
 
-        const following = action === 'follow'
         const [followers, yourFollowing] = await Promise.all([
             profileModel.followersCount(talent.customerId),
             profileModel.followingCount(data.customer_id),
@@ -190,12 +200,8 @@ const changeFollow = (action) => async (req, res) => {
             },
         })
     } catch (error) {
-        return handleServerError(res, error, `Talent ${action}`)
+        return handleServerError(res, error, 'Talent follow')
     }
 }
 
-module.exports = {
-    getTalentProfile,
-    followTalent: changeFollow('follow'),
-    unfollowTalent: changeFollow('unfollow'),
-}
+module.exports = { getTalentProfile, setFollow }

@@ -67,8 +67,9 @@ const listBanners = async () => db
 // ---------- Open projects (published, application deadline ahead, organization active) ----------
 // Subqueries name their tables in full: Drizzle leaves columns unqualified inside sql`` subqueries.
 
+// Submitted applications the organization can see (not drafts, not waiting for the fee payment)
 const applicantsCount = sql`(SELECT COUNT(*) FROM wl_project_applications AS application
-    WHERE application.project_id = wl_projects.project_id)`
+    WHERE application.project_id = wl_projects.project_id AND application.status <> 'draft' AND application.payment_status <> 'pending')`
 const firstAuditionDate = sql`(SELECT MIN(audition_round.round_date) FROM wl_project_rounds AS audition_round
     WHERE audition_round.project_id = wl_projects.project_id)`
 
@@ -97,8 +98,10 @@ const projectFields = (talentId) => ({
     isPaid: wlProjects.isPaid,
     applicationFee: wlProjects.applicationFee,
     applicantsCount: sql`${applicantsCount}`.mapWith(Number),
+    // Submitted (a draft of Apply for Audition does not count)
     hasApplied: sql`EXISTS (SELECT 1 FROM wl_project_applications AS own_application
-        WHERE own_application.project_id = wl_projects.project_id AND own_application.customer_id = ${talentId})`
+        WHERE own_application.project_id = wl_projects.project_id AND own_application.customer_id = ${talentId}
+        AND own_application.status <> 'draft')`
         .mapWith((value) => Number(value) === 1),
 })
 
@@ -119,13 +122,15 @@ const listRecommendedProjects = (talent) => openProjects(talent.customerId, and(
         ? sql`(${wlProjects.minAge} IS NULL OR ${talent.age} BETWEEN ${wlProjects.minAge} AND ${wlProjects.maxAge})`
         : undefined,
     sql`NOT EXISTS (SELECT 1 FROM wl_project_applications AS own_application
-        WHERE own_application.project_id = wl_projects.project_id AND own_application.customer_id = ${talent.customerId})`,
+        WHERE own_application.project_id = wl_projects.project_id AND own_application.customer_id = ${talent.customerId}
+        AND own_application.status <> 'draft')`,
 ), [asc(wlProjects.applicationDeadline)])
 
 // Trending: most applications in the last 7 days, then most applications overall, then newest
 const listTrendingProjects = (talent) => openProjects(talent.customerId, undefined, [
     desc(sql`(SELECT COUNT(*) FROM wl_project_applications AS recent_application
-        WHERE recent_application.project_id = wl_projects.project_id AND recent_application.applied_at >= NOW() - INTERVAL 7 DAY)`),
+        WHERE recent_application.project_id = wl_projects.project_id AND recent_application.applied_at >= NOW() - INTERVAL 7 DAY
+        AND recent_application.status <> 'draft' AND recent_application.payment_status <> 'pending')`),
     desc(applicantsCount),
     desc(wlProjects.publishedAt),
 ])
