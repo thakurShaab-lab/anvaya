@@ -8,6 +8,8 @@ const { wlProjectSkills } = require('../../schema/wl-project-skills')
 const { wlProjectApplications } = require('../../schema/wl-project-applications')
 const { wlProjectDocuments } = require('../../schema/wl-project-documents')
 const { wlApplicationFiles } = require('../../schema/wl-application-files')
+const { wlApplicationPayments } = require('../../schema/wl-application-payments')
+const { wlSiteSettings } = require('../../schema/wl-site-settings')
 
 const splitIds = (value) => (value ? String(value).split(',').map(Number).filter(Boolean) : [])
 
@@ -58,6 +60,7 @@ const findProjectForApplication = async (projectId) => {
         .select({
             projectId: wlProjects.projectId,
             projectName: wlProjects.projectName,
+            coverImage: wlProjects.coverImage,
             openingsRole: wlProjects.openingsRole,
             organizationName: wlCustomers.organizationName,
             organizationStatus: wlCustomers.status,
@@ -104,6 +107,7 @@ const findApplication = async (projectId, customerId) => {
             applicationId: wlProjectApplications.applicationId,
             status: wlProjectApplications.status,
             applicationFee: wlProjectApplications.applicationFee,
+            platformFee: wlProjectApplications.platformFee,
             gstPercent: wlProjectApplications.gstPercent,
             gstAmount: wlProjectApplications.gstAmount,
             totalAmount: wlProjectApplications.totalAmount,
@@ -227,6 +231,72 @@ const submitApplication = async (applicationId, values) => {
     return result.affectedRows > 0
 }
 
+// Platform fee charged on paid applications: wl_site_settings "platform_fee" (read every time; null when not set)
+const findPlatformFee = async () => {
+    const [setting] = await db
+        .select({ value: wlSiteSettings.settingValue })
+        .from(wlSiteSettings)
+        .where(eq(wlSiteSettings.settingKey, 'platform_fee'))
+        .limit(1)
+    const amount = Number(setting?.value)
+    return Number.isFinite(amount) && amount > 0 ? amount : 0
+}
+
+// The successful payment of an application (receipt), or null
+const findPayment = async (applicationId) => {
+    const [payment] = await db
+        .select({
+            paymentId: wlApplicationPayments.paymentId,
+            transactionRef: wlApplicationPayments.transactionRef,
+            amount: wlApplicationPayments.amount,
+            currency: wlApplicationPayments.currency,
+            paymentMethod: wlApplicationPayments.paymentMethod,
+            upiId: wlApplicationPayments.upiId,
+            paidAt: wlApplicationPayments.paidAt,
+        })
+        .from(wlApplicationPayments)
+        .where(and(eq(wlApplicationPayments.applicationId, applicationId), eq(wlApplicationPayments.status, 'success')))
+        .orderBy(desc(wlApplicationPayments.paymentId))
+        .limit(1)
+    return payment || null
+}
+
+// UPI ID of the talent's last UPI payment (prefilled on the Application Fee screen), or null
+const findLastUpiId = async (customerId) => {
+    const [payment] = await db
+        .select({ upiId: wlApplicationPayments.upiId })
+        .from(wlApplicationPayments)
+        .where(and(
+            eq(wlApplicationPayments.customerId, customerId),
+            eq(wlApplicationPayments.paymentMethod, 'upi'),
+            eq(wlApplicationPayments.status, 'success'),
+        ))
+        .orderBy(desc(wlApplicationPayments.paymentId))
+        .limit(1)
+    return payment?.upiId || null
+}
+
+// Pay: records the payment and marks the submitted application paid with the amounts paid (fees), in one transaction.
+// False when it is not waiting for a payment any more (already paid, or paid by a parallel request).
+const payApplication = (applicationId, fees, payment) => db.transaction(async (tx) => {
+    const [application] = await tx
+        .select({ applicationId: wlProjectApplications.applicationId })
+        .from(wlProjectApplications)
+        .where(and(
+            eq(wlProjectApplications.applicationId, applicationId),
+            sql`${wlProjectApplications.status} <> 'draft'`,
+            eq(wlProjectApplications.paymentStatus, 'pending'),
+        ))
+        .for('update')
+    if (!application) return false
+
+    await tx.insert(wlApplicationPayments).values({ ...payment, applicationId, status: 'success', paidAt: sql`NOW()` })
+    await tx.update(wlProjectApplications)
+        .set({ ...fees, paymentStatus: 'paid', updatedAt: sql`NOW()` })
+        .where(eq(wlProjectApplications.applicationId, applicationId))
+    return true
+})
+
 module.exports = {
     findTalent,
     findProjectForApplication,
@@ -237,4 +307,8 @@ module.exports = {
     saveFiles,
     removeFile,
     submitApplication,
+    findPlatformFee,
+    findPayment,
+    findLastUpiId,
+    payApplication,
 }

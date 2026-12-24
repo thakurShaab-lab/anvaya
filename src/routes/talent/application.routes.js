@@ -3,11 +3,13 @@ const fs = require('fs')
 const path = require('path')
 const express = require('express')
 const multer = require('multer')
+const rateLimit = require('express-rate-limit')
 const env = require('../../config/env')
 const { parseFormData } = require('../../middleware/formData')
 const { requireValidDevice } = require('../../middleware/validateDevice')
 const { requireLogin } = require('../../middleware/auth')
 const application = require('../../controllers/talent/application.controller')
+const { getApplicationFee, payApplicationFee } = require('../../controllers/talent/applicationPayment.controller')
 
 const router = express.Router()
 
@@ -64,5 +66,18 @@ router.post('/project/apply/media', uploadFields(['audition_photos', 'intro_vide
 router.post('/project/apply/remove-file', parseFormData, requireValidDevice, requireLogin, application.removeApplicationFile)
 // Step 4 Submit Application
 router.post('/project/apply', parseFormData, requireValidDevice, requireLogin, application.applyToProject)
+
+const paymentLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, message: 'Too many attempts. Please try again after some time.', field: null },
+})
+
+// Application Fee screen (after Submit): app_id, device_id, customer_id, project_id
+router.post('/project/apply/fee', parseFormData, requireValidDevice, requireLogin, getApplicationFee)
+// Pay: same fields + payment_method (upi | card | net_banking), upi_id (UPI only)
+router.post('/project/apply/pay', paymentLimiter, parseFormData, requireValidDevice, requireLogin, payApplicationFee)
 
 module.exports = router

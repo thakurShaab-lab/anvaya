@@ -26,6 +26,7 @@ const achievementSchema = z.strictObject({
     ),
     title: requiredText('Title', 100),
     awarded_by: requiredText('Awarded by', 150),
+    description: z.string({ error: 'Description is required' }).trim().max(1000, 'Description must be 1000 characters or fewer').optional(),
     year: z.preprocess(
         (value) => (typeof value === 'number' ? String(value) : value),
         z.string({ error: 'Year is required' }).trim()
@@ -111,6 +112,7 @@ const saveAchievement = async (req, res) => {
             customerId: data.customer_id,
             title: data.title,
             awardedBy: data.awarded_by,
+            description: data.description,
             year: data.year,
             attachment,
         })
@@ -122,6 +124,7 @@ const saveAchievement = async (req, res) => {
                 id: achievementId,
                 title: data.title,
                 awarded_by: data.awarded_by,
+                description: data.description,
                 year: data.year,
                 attachment,
                 attachment_type: attachment ? (fileType === 'pdf' ? 'pdf' : 'image') : null,

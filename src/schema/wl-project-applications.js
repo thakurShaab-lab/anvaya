@@ -9,6 +9,8 @@ const wlProjectApplications = mysqlTable("wl_project_applications", {
 	status: mysqlEnum(['draft','applied','shortlisted','rejected']).default('applied').notNull(),
 	score: decimal({ precision: 3, scale: 1, unsigned: true }),
 	applicationFee: decimal("application_fee", { precision: 10, scale: 2 }).default('0.00').notNull(),
+	// wl_site_settings.platform_fee at the time of submitting
+	platformFee: decimal("platform_fee", { precision: 10, scale: 2 }).default('0.00').notNull(),
 	gstPercent: decimal("gst_percent", { precision: 5, scale: 2 }).default('0.00').notNull(),
 	gstAmount: decimal("gst_amount", { precision: 10, scale: 2 }).default('0.00').notNull(),
 	totalAmount: decimal("total_amount", { precision: 10, scale: 2 }).default('0.00').notNull(),

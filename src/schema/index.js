@@ -5,6 +5,7 @@ module.exports = {
   ...require("./wl-admin-password-resets"),
   ...require("./wl-admin-sections"),
   ...require("./wl-application-files"),
+  ...require("./wl-application-payments"),
   ...require("./wl-cms-pages"),
   ...require("./wl-customer-documents"),
   ...require("./wl-customer-follows"),

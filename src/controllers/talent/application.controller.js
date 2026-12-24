@@ -112,17 +112,22 @@ const eligibilityProblem = (talent, project) => {
 const toPaise = (amount) => Math.round(Number(amount || 0) * 100)
 const toRupees = (paise) => paise / 100
 
-// Application fee + GST (the GST % of the talent registration fee setting); 0 for free projects
+// Application fee (the project's) + platform fee (wl_site_settings "platform_fee") + GST on both (the GST % of the
+// talent registration fee setting), read from the database every time. Free projects: nothing to pay.
 const calculateFees = async (project) => {
     const feePaise = project.isPaid === '1' ? toPaise(project.applicationFee) : 0
-    const setting = feePaise ? await registrationFeeModel.findFeeByCustomerType('1') : null
+    const [platformFee, setting] = feePaise
+        ? await Promise.all([applicationModel.findPlatformFee(), registrationFeeModel.findFeeByCustomerType('1')])
+        : [0, null]
+    const platformPaise = toPaise(platformFee)
     const gstPercent = setting && setting.status === '1' ? Number(setting.gstPercent || 0) : 0
-    const gstPaise = Math.round((feePaise * toPaise(gstPercent)) / 10000)
+    const gstPaise = Math.round(((feePaise + platformPaise) * toPaise(gstPercent)) / 10000)
     return {
         applicationFee: toRupees(feePaise),
+        platformFee: toRupees(platformPaise),
         gstPercent,
         gstAmount: toRupees(gstPaise),
-        totalAmount: toRupees(feePaise + gstPaise),
+        totalAmount: toRupees(feePaise + platformPaise + gstPaise),
     }
 }
 
@@ -340,6 +345,7 @@ const buildApplication = async (req, { talent, project, application }) => {
         ? liveFees
         : {
             applicationFee: Number(application.applicationFee),
+            platformFee: Number(application.platformFee),
             gstPercent: Number(application.gstPercent),
             gstAmount: Number(application.gstAmount),
             totalAmount: Number(application.totalAmount),
@@ -396,6 +402,7 @@ const buildApplication = async (req, { talent, project, application }) => {
         fees: {
             is_paid: fees.totalAmount > 0,
             application_fee: fees.applicationFee,
+            platform_fee: fees.platformFee,
             gst_percent: fees.gstPercent,
             gst_amount: fees.gstAmount,
             total_amount: fees.totalAmount,
@@ -582,6 +589,7 @@ const applyToProject = async (req, res) => {
         const paid = fees.totalAmount > 0
         const submitted = await applicationModel.submitApplication(context.application.applicationId, {
             applicationFee: fees.applicationFee.toFixed(2),
+            platformFee: fees.platformFee.toFixed(2),
             gstPercent: fees.gstPercent.toFixed(2),
             gstAmount: fees.gstAmount.toFixed(2),
             totalAmount: fees.totalAmount.toFixed(2),
@@ -599,6 +607,8 @@ const applyToProject = async (req, res) => {
 }
 
 module.exports = {
+    loadApplication,
+    calculateFees,
     APPLICATION_DIR,
     FILE_RULES,
     LARGEST_FILE_MB,
