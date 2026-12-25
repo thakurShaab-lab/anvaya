@@ -74,6 +74,7 @@ const getPortfolio = async (req, res) => {
                 id: item.id,
                 title: item.title,
                 awarded_by: item.awardedBy,
+                description: item.description || null,
                 year: item.year,
                 attachment: item.attachment || null,
                 attachment_type: item.attachment ? fileType(item.attachment) : null,

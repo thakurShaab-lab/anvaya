@@ -39,6 +39,7 @@ const findAchievements = async (customerId) => db
         id: wlCustomersAchievement.achievementId,
         title: wlCustomersAchievement.title,
         awardedBy: wlCustomersAchievement.awardedBy,
+        description: wlCustomersAchievement.description,
         year: wlCustomersAchievement.year,
         attachment: wlCustomersAchievement.attachment,
     })

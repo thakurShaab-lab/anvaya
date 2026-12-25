@@ -1,10 +1,11 @@
-const { mysqlTable, primaryKey, index, int, smallint, varchar, datetime } = require("drizzle-orm/mysql-core");
+const { mysqlTable, primaryKey, index, int, smallint, varchar, text, datetime } = require("drizzle-orm/mysql-core");
 
 const wlCustomersAchievement = mysqlTable("wl_customers_achievement", {
 	achievementId: int("achievement_id", { unsigned: true }).autoincrement().notNull(),
 	customerId: int("customer_id", { unsigned: true }).notNull().references(() => wlCustomers.customerId, { onDelete: "cascade", onUpdate: "cascade" } ),
 	title: varchar({ length: 100 }).notNull(),
 	awardedBy: varchar("awarded_by", { length: 150 }).notNull(),
+	description: text(),
 	year: varchar({ length: 4 }).notNull(),
 	attachment: varchar({ length: 1000 }),
 	sortOrder: smallint("sort_order", { unsigned: true }).default(0).notNull(),
