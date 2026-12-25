@@ -1,7 +1,8 @@
 const express = require('express')
 const multer = require('multer')
+const { parseFormData } = require('../../middleware/formData')
 const { requireValidDevice } = require('../../middleware/validateDevice')
-const { saveAchievement } = require('../../controllers/talent/achievement.controller')
+const { saveAchievement, listAchievements } = require('../../controllers/talent/achievement.controller')
 
 const router = express.Router()
 
@@ -35,5 +36,8 @@ const uploadAttachment = (req, res, next) => {
 
 // Talent only. FormData: app_id, device_id, customer_id, title, awarded_by, year, attachment (optional file)
 router.post('/achievement', uploadAttachment, requireValidDevice, saveAchievement)
+
+// Talent only. "Achievements" screen (achievement cards + certificates). FormData: app_id, device_id, customer_id
+router.post('/achievements', parseFormData, requireValidDevice, listAchievements)
 
 module.exports = router

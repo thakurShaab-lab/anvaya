@@ -1,4 +1,4 @@
-const { mysqlTable, mysqlEnum, primaryKey, index, foreignKey, int, datetime } = require("drizzle-orm/mysql-core");
+const { mysqlTable, mysqlEnum, primaryKey, index, foreignKey, int, varchar, datetime } = require("drizzle-orm/mysql-core");
 
 const wlPlanFeatureValues = mysqlTable("wl_plan_feature_values", {
 	planId: int("plan_id", { unsigned: true }).notNull(),
@@ -6,6 +6,7 @@ const wlPlanFeatureValues = mysqlTable("wl_plan_feature_values", {
 	customerType: mysqlEnum("customer_type", ['1','2']).notNull(),
 	isEnabled: mysqlEnum("is_enabled", ['0','1']).default('0').notNull(),
 	limitValue: int("limit_value", { unsigned: true }),
+	displayValue: varchar("display_value", { length: 50 }),
 	updatedAt: datetime("updated_at", { mode: 'string'}),
 },
 (table) => [

@@ -1,0 +1,305 @@
+const crypto = require('crypto')
+const { z } = require('zod')
+const { fields, sendError, sendBadRequest, handleServerError } = require('./organization/project.controller')
+const { PAYMENT_METHODS, UPI_PATTERN } = require('./talent/applicationPayment.controller')
+const { findCustomer } = require('../models/talent/experience.model')
+const planModel = require('../models/plan.model')
+
+const { id, baseFields } = fields
+
+const PLAN_CUSTOMER_TYPES = ['1', '2'] // 1 = talent, 2 = organization
+const PLAN_TYPES = { 1: 'free', 2: 'paid' }
+const DURATION_UNITS = { 1: 'day', 2: 'month', 3: 'year' }
+
+const plansSchema = z.strictObject({ ...baseFields })
+
+const compareSchema = z.strictObject({
+    ...baseFields,
+    // A key from billing_periods of POST /plans, e.g. "1m" or "12m". Empty = first billing period.
+    billing_period: z.preprocess(
+        (value) => (value === '' || value === null ? undefined : value),
+        z.string().trim().max(10, 'Select a valid billing period').optional()
+    ),
+})
+
+const purchaseSchema = z.strictObject({
+    ...baseFields,
+    plan_id: id('Plan ID'),
+    payment_method: z.enum(PAYMENT_METHODS.map((method) => method.value), {
+        error: (issue) => (issue.input === undefined || issue.input === ''
+            ? 'Payment method is required'
+            : 'Payment method must be upi, card or net_banking'),
+    }),
+    // UPI only
+    upi_id: z.preprocess(
+        (value) => (value === '' || value === null ? undefined : value),
+        z.string().trim().max(100, 'Enter a valid UPI ID').regex(UPI_PATTERN, 'Enter a valid UPI ID, e.g. name@okhdfc').optional()
+    ),
+}).superRefine((data, ctx) => {
+    if (data.payment_method === 'upi' && !data.upi_id) {
+        ctx.addIssue({ code: 'custom', path: ['upi_id'], message: 'UPI ID is required for UPI payments' })
+    }
+})
+
+// Logged-in, active talent or organization from its own app / device. Sends the error and returns null otherwise.
+const findPlanCustomer = async (req, res, data) => {
+    const fail = (status, message, field = null) => {
+        sendError(res, status, message, field)
+        return null
+    }
+
+    if (req.tokenCustomerId !== data.customer_id) return fail(403, 'You are not logged in to this account', 'customer_id')
+    const customer = await findCustomer(data.customer_id)
+    if (!customer) return fail(404, 'Account not found', 'customer_id')
+    if (!PLAN_CUSTOMER_TYPES.includes(customer.customerType)) {
+        return fail(403, 'Plans are available only for talent and organization accounts', 'customer_id')
+    }
+    if (customer.status !== '1') return fail(403, 'Your account is inactive. Please contact support.')
+    if (customer.appId !== data.app_id || customer.deviceId !== data.device_id) {
+        return fail(403, 'This app / device is not registered for this account', 'device_id')
+    }
+    return customer
+}
+
+const isPaidPlan = (plan) => plan.planType === '2'
+
+// Billing period of a paid plan from duration_value + duration_unit; years are counted as months so "12 months" = "1 year"
+const billingPeriod = (plan) => {
+    const value = plan.durationValue
+    if (!value || !DURATION_UNITS[plan.durationUnit]) return { key: 'once', label: 'One-time', suffix: '', days: null }
+    if (plan.durationUnit === '1') {
+        return { key: `${value}d`, label: value === 1 ? 'Daily' : `${value} Days`, suffix: value === 1 ? '/day' : `/${value} days`, days: value }
+    }
+    const months = plan.durationUnit === '3' ? value * 12 : value
+    const labels = { 1: 'Monthly', 3: 'Quarterly', 6: 'Half-yearly', 12: 'Yearly' }
+    const suffixes = { 1: '/mo', 12: '/yr' }
+    const label = labels[months] || (months % 12 === 0 ? `${months / 12} Years` : `${months} Months`)
+    const suffix = suffixes[months] || (months % 12 === 0 ? `/${months / 12} yrs` : `/${months} mo`)
+    return { key: `${months}m`, label, suffix, days: months * 30 }
+}
+
+const durationText = (plan) => {
+    const unit = DURATION_UNITS[plan.durationUnit]
+    if (!plan.durationValue || !unit) return null
+    return `${plan.durationValue} ${unit}${plan.durationValue === 1 ? '' : 's'}`
+}
+
+// Text for one feature of one plan: the admin's display_value, else ✓ / – or the limit / Unlimited
+const featureValue = (feature, value) => {
+    const isEnabled = value?.isEnabled === '1'
+    let text = '–'
+    if (value?.displayValue) text = value.displayValue
+    else if (isEnabled) text = feature.valueType === '2' ? (value.limitValue == null ? 'Unlimited' : String(value.limitValue)) : '✓'
+    return {
+        is_enabled: isEnabled ? 1 : 0,
+        limit_value: feature.valueType === '2' && isEnabled ? value.limitValue : null,
+        value: text,
+    }
+}
+
+// Plans, features and the customer's current plan, grouped by billing period (the Monthly / Yearly toggle).
+// Free plans are shown in every billing period.
+const loadPlans = async (customer, customerId) => {
+    const [allPlans, features, purchase] = await Promise.all([
+        planModel.findActivePlans(customer.customerType),
+        planModel.findActiveFeatures(customer.customerType),
+        planModel.findCurrentPurchase(customerId),
+    ])
+    // A paid plan without a price cannot be bought yet, so it is not shown
+    const plans = allPlans.filter((plan) => !isPaidPlan(plan) || Number(plan.price) > 0)
+    const values = await planModel.findFeatureValues(plans.map((plan) => plan.planId))
+    const valueOf = (planId, featureId) => values.find((value) => value.planId === planId && value.featureId === featureId)
+
+    // Without a bought plan the customer is on the first free plan
+    const currentPlanId = purchase?.planId ?? plans.find((plan) => !isPaidPlan(plan))?.planId ?? null
+
+    const planData = (plan) => {
+        const period = isPaidPlan(plan) ? billingPeriod(plan) : null
+        const isCurrent = plan.planId === currentPlanId
+        return {
+            plan_id: plan.planId,
+            plan_name: plan.planName,
+            description: plan.planDescription,
+            plan_type: PLAN_TYPES[plan.planType],
+            price: plan.price == null ? null : Number(plan.price),
+            currency: plan.currency,
+            duration_value: plan.durationValue,
+            duration_unit: DURATION_UNITS[plan.durationUnit] || null,
+            duration_text: durationText(plan),
+            billing_period: period?.key ?? null,
+            price_suffix: period?.suffix ?? '',
+            is_popular: plan.isPopular === '1' ? 1 : 0,
+            is_current: isCurrent ? 1 : 0,
+            // Paid plans that are not the current plan
+            can_purchase: isPaidPlan(plan) && !isCurrent ? 1 : 0,
+            // Included features, for the bullet list on the plan card
+            features: features
+                .map((feature) => ({ feature, value: valueOf(plan.planId, feature.featureId) }))
+                .filter(({ value }) => value?.isEnabled === '1')
+                .map(({ feature, value }) => ({
+                    feature_key: feature.featureKey,
+                    feature_name: feature.featureName,
+                    value: featureValue(feature, value).value,
+                })),
+        }
+    }
+
+    const freePlans = plans.filter((plan) => !isPaidPlan(plan))
+    const periods = new Map()
+    for (const plan of plans.filter(isPaidPlan)) {
+        const period = billingPeriod(plan)
+        if (!periods.has(period.key)) periods.set(period.key, { ...period, plans: [] })
+        periods.get(period.key).plans.push(plan)
+    }
+
+    // Shortest period first; "-20%" = how much cheaper the cheapest plan of a period is per day than in the shortest period
+    const sorted = [...periods.values()].sort((a, b) => (a.days ?? Infinity) - (b.days ?? Infinity))
+    const perDay = (period) => {
+        const prices = period.plans.filter((plan) => Number(plan.price) > 0).map((plan) => Number(plan.price) / period.days)
+        return period.days && prices.length ? Math.min(...prices) : null
+    }
+    const basePerDay = sorted.length ? perDay(sorted[0]) : null
+
+    const billingPeriods = sorted.map((period) => {
+        const periodPerDay = perDay(period)
+        const save = basePerDay && periodPerDay ? Math.round((1 - periodPerDay / basePerDay) * 100) : 0
+        return {
+            key: period.key,
+            label: period.label,
+            save_percent: save > 0 ? save : 0,
+            plans: [...freePlans, ...period.plans].map(planData),
+        }
+    })
+
+    // No paid plans yet: still show the free plans
+    if (!billingPeriods.length && freePlans.length) {
+        billingPeriods.push({ key: 'free', label: 'Free', save_percent: 0, plans: freePlans.map(planData) })
+    }
+
+    const currentPlan = plans.find((plan) => plan.planId === currentPlanId)
+    return {
+        current_plan: currentPlanId
+            ? {
+                plan_id: currentPlanId,
+                plan_name: purchase?.planName ?? currentPlan?.planName ?? null,
+                plan_type: purchase ? 'paid' : 'free',
+                starts_at: purchase?.startsAt ?? null,
+                expires_at: purchase?.expiresAt ?? null,
+            }
+            : null,
+        billing_periods: billingPeriods,
+        features,
+        valueOf,
+    }
+}
+
+// "Choose Your Plan": plans per billing period with the current plan marked
+const getPlans = async (req, res) => {
+    const result = plansSchema.safeParse(req.body ?? {})
+    if (!result.success) return sendBadRequest(res, result.error)
+
+    try {
+        const customer = await findPlanCustomer(req, res, result.data)
+        if (!customer) return undefined
+
+        const { current_plan, billing_periods } = await loadPlans(customer, result.data.customer_id)
+        return res.status(200).json({
+            success: true,
+            message: billing_periods.length ? 'Plans fetched successfully' : 'No plans are available right now',
+            data: { current_plan, billing_periods },
+        })
+    } catch (error) {
+        return handleServerError(res, error, 'Plans fetch')
+    }
+}
+
+// "Compare Plans": one row per feature, one value per plan of the selected billing period
+const comparePlans = async (req, res) => {
+    const result = compareSchema.safeParse(req.body ?? {})
+    if (!result.success) return sendBadRequest(res, result.error)
+
+    const data = result.data
+
+    try {
+        const customer = await findPlanCustomer(req, res, data)
+        if (!customer) return undefined
+
+        const { current_plan, billing_periods, features, valueOf } = await loadPlans(customer, data.customer_id)
+        const period = data.billing_period
+            ? billing_periods.find((item) => item.key === data.billing_period)
+            : billing_periods[0]
+        if (data.billing_period && !period) return sendError(res, 400, 'Select a valid billing period', 'billing_period')
+
+        const plans = period?.plans ?? []
+        return res.status(200).json({
+            success: true,
+            message: plans.length ? 'Plan comparison fetched successfully' : 'No plans are available right now',
+            data: {
+                current_plan,
+                billing_period: period ? { key: period.key, label: period.label, save_percent: period.save_percent } : null,
+                billing_periods: billing_periods.map((item) => ({ key: item.key, label: item.label, save_percent: item.save_percent })),
+                plans: plans.map(({ features: _features, ...plan }) => plan),
+                features: features.map((feature) => ({
+                    feature_id: feature.featureId,
+                    feature_key: feature.featureKey,
+                    feature_name: feature.featureName,
+                    description: feature.featureDescription,
+                    limit_unit: feature.limitUnit,
+                    values: plans.map((plan) => ({ plan_id: plan.plan_id, ...featureValue(feature, valueOf(plan.plan_id, feature.featureId)) })),
+                })),
+            },
+        })
+    } catch (error) {
+        return handleServerError(res, error, 'Plan comparison')
+    }
+}
+
+// "Upgrade Now" / "Choose Plan": records the payment and activates the plan right away.
+// No payment gateway yet: the payment is saved as successful (gateway "manual").
+const purchasePlan = async (req, res) => {
+    const result = purchaseSchema.safeParse(req.body ?? {})
+    if (!result.success) return sendBadRequest(res, result.error)
+
+    const data = result.data
+
+    try {
+        const customer = await findPlanCustomer(req, res, data)
+        if (!customer) return undefined
+
+        const plan = await planModel.findActivePlan(data.plan_id, customer.customerType)
+        if (!plan) return sendError(res, 404, 'Plan not found', 'plan_id')
+        if (!isPaidPlan(plan)) return sendError(res, 409, 'This plan is free. No purchase is needed.', 'plan_id')
+        if (!(Number(plan.price) > 0)) return sendError(res, 409, 'This plan is not available for purchase yet', 'plan_id')
+
+        const purchase = await planModel.purchasePlan(data.customer_id, plan, {
+            amount: Number(plan.price).toFixed(2),
+            currency: plan.currency,
+            transactionRef: `ANVP${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+            paymentMethod: data.payment_method,
+            upiId: data.payment_method === 'upi' ? data.upi_id.toLowerCase() : null,
+        })
+        if (!purchase) return sendError(res, 409, 'You already have this plan', 'plan_id')
+
+        return res.status(200).json({
+            success: true,
+            message: `Payment successful. Your ${purchase.planName} is now active.`,
+            data: {
+                customer_plan_id: purchase.customerPlanId,
+                plan_id: purchase.planId,
+                plan_name: purchase.planName,
+                duration_text: durationText(plan),
+                amount: Number(purchase.amount),
+                currency: purchase.currency,
+                transaction_ref: purchase.transactionRef,
+                payment_method: purchase.paymentMethod,
+                upi_id: purchase.upiId,
+                starts_at: purchase.startsAt,
+                expires_at: purchase.expiresAt,
+            },
+        })
+    } catch (error) {
+        return handleServerError(res, error, 'Plan purchase')
+    }
+}
+
+module.exports = { getPlans, comparePlans, purchasePlan }

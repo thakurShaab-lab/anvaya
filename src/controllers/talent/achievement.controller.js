@@ -40,6 +40,8 @@ const achievementSchema = z.strictObject({
     ),
 })
 
+const listSchema = achievementSchema.pick({ app_id: true, device_id: true, customer_id: true })
+
 // Checks the real file content, not only the name / mime type sent by the client
 const detectAttachmentType = (buffer) => {
     if (!buffer || buffer.length < 12) return null
@@ -143,4 +145,82 @@ const saveAchievement = async (req, res) => {
     }
 }
 
-module.exports = { ACHIEVEMENT_DIR, saveAchievement }
+const isPdf = (filename) => path.extname(filename).toLowerCase() === '.pdf'
+
+// Page count of a PDF saved on this server; null when the file is not here or cannot be read
+const pdfPageCount = async (filename) => {
+    try {
+        const content = (await fs.readFile(attachmentPath(filename))).toString('latin1')
+        const counts = [...content.matchAll(/\/Type\s*\/Pages\b[^>]*?\/Count\s+(\d+)|\/Count\s+(\d+)[^>]*?\/Type\s*\/Pages\b/g)]
+            .map((match) => Number(match[1] || match[2]))
+        const pages = counts.length ? Math.max(...counts) : (content.match(/\/Type\s*\/Page(?![a-zA-Z])/g) || []).length
+        return pages || null
+    } catch {
+        return null
+    }
+}
+
+// Talent (customer type 1) only. "Achievements" screen: the achievement cards and the certificates
+// (achievements that have an uploaded certificate file).
+const listAchievements = async (req, res) => {
+    const result = listSchema.safeParse(req.body ?? {})
+    if (!result.success) return sendBadRequest(res, result.error)
+
+    const data = result.data
+
+    try {
+        const customer = await findCustomer(data.customer_id)
+        if (!customer) return sendError(res, 404, 'Account not found', 'customer_id')
+        if (customer.customerType !== '1') {
+            return sendError(res, 403, 'Achievements are only for talent / artist accounts', 'customer_id')
+        }
+        if (customer.status !== '1') return sendError(res, 403, 'Your account is inactive. Please contact support.')
+        if (customer.appId !== data.app_id || customer.deviceId !== data.device_id) {
+            return sendError(res, 403, 'This app / device is not registered for this account', 'device_id')
+        }
+
+        const achievements = await achievementModel.listAchievements(data.customer_id)
+
+        const certificates = await Promise.all(achievements.filter((item) => item.attachment).map(async (item) => {
+            const pdf = isPdf(item.attachment)
+            return {
+                achievement_id: item.id,
+                title: item.title,
+                issued_by: item.awardedBy,
+                year: item.year,
+                file: item.attachment,
+                file_type: pdf ? 'pdf' : 'image',
+                page_count: pdf ? await pdfPageCount(item.attachment) : null,
+                url: await resolveMediaUrl(req, ACHIEVEMENT_DIR, item.attachment, null, env.staticFileBaseUrl),
+            }
+        }))
+
+        return res.status(200).json({
+            success: true,
+            message: 'Achievements fetched successfully',
+            data: {
+                achievements: {
+                    count: achievements.length,
+                    items: achievements.map((item) => ({
+                        id: item.id,
+                        title: item.title,
+                        awarded_by: item.awardedBy,
+                        description: item.description || null,
+                        year: item.year,
+                        has_certificate: item.attachment ? 1 : 0,
+                    })),
+                },
+                certificates: { count: certificates.length, items: certificates },
+            },
+        })
+    } catch (error) {
+        const dbError = error.cause || error
+        logger.error('Achievements fetch failed', { code: dbError.code, message: dbError.message })
+
+        const dbUnavailable = ['ECONNREFUSED', 'ETIMEDOUT', 'PROTOCOL_CONNECTION_LOST', 'ER_CON_COUNT_ERROR'].includes(dbError.code)
+        if (dbUnavailable) return sendError(res, 503, 'Service is temporarily unavailable. Please try again shortly.')
+        return sendError(res, 500, 'Something went wrong. Please try again later.')
+    }
+}
+
+module.exports = { ACHIEVEMENT_DIR, saveAchievement, listAchievements }

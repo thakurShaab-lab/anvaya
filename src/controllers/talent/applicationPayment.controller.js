@@ -179,4 +179,4 @@ const payApplicationFee = async (req, res) => {
     }
 }
 
-module.exports = { getApplicationFee, payApplicationFee }
+module.exports = { CURRENCY, PAYMENT_METHODS, UPI_PATTERN, getApplicationFee, payApplicationFee }

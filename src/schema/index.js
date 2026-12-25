@@ -11,6 +11,7 @@ module.exports = {
   ...require("./wl-customer-follows"),
   ...require("./wl-customers"),
   ...require("./wl-customers-achievement"),
+  ...require("./wl-customer-plans"),
   ...require("./wl-customers-address-book"),
   ...require("./wl-customers-experience"),
   ...require("./wl-experience-levels"),
