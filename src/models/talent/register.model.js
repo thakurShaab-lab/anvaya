@@ -9,6 +9,7 @@ const { wlTalentSkills } = require('../../schema/wl-talent-skills')
 const { wlExperienceLevels } = require('../../schema/wl-experience-levels')
 const { wlLanguages } = require('../../schema/wl-languages')
 const { wlSpecializations } = require('../../schema/wl-specializations')
+const { parseSteps, formatSteps } = require('../../utils/registrationProgress')
 
 const OTP_EXPIRY_MINUTES = 10
 const OTP_MAX_ATTEMPTS = 5
@@ -379,7 +380,35 @@ const findProfile = async (customerId) => {
     }
 }
 
+const progressFields = {
+    customerType: wlCustomers.customerType,
+    completedSteps: wlCustomers.profileCompletedSteps,
+    isMobileVerified: wlCustomers.isMobileVerified,
+    isFeePaid: wlCustomers.isFeePaid,
+}
+
+// Saved registration progress of a customer (for registrationProgress.progressData)
+const findRegistrationProgress = async (customerId) => {
+    const [progress] = await db.select(progressFields).from(wlCustomers).where(eq(wlCustomers.customerId, customerId)).limit(1)
+    return progress || null
+}
+
+// Changes the completed profile steps: change([1, 2]) -> new list of steps. Returns the saved progress.
+const updateCompletedSteps = async (customerId, change) => db.transaction(async (tx) => {
+    const [progress] = await tx.select(progressFields).from(wlCustomers)
+        .where(eq(wlCustomers.customerId, customerId)).for('update')
+    if (!progress) return null
+
+    const completedSteps = formatSteps(change(parseSteps(progress.completedSteps)))
+    if (completedSteps !== progress.completedSteps) {
+        await tx.update(wlCustomers).set({ profileCompletedSteps: completedSteps }).where(eq(wlCustomers.customerId, customerId))
+    }
+    return { ...progress, completedSteps }
+})
+
 module.exports = {
+    findRegistrationProgress,
+    updateCompletedSteps,
     splitIds,
     findCustomerForProfile,
     findPortfolio,

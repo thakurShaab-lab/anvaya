@@ -8,6 +8,8 @@ const { fieldLabel, withFieldName } = require('../../utils/validationError')
 const { appId, deviceId } = require('./register.validation')
 const { findCustomer } = require('../../models/talent/experience.model')
 const portfolioMediaModel = require('../../models/talent/portfolioMedia.model')
+const registerModel = require('../../models/talent/register.model')
+const { progressData } = require('../../utils/registrationProgress')
 
 const PORTFOLIO_MEDIA_DIR = 'portfolio_media'
 
@@ -183,6 +185,9 @@ const uploadPortfolioMedia = async (req, res) => {
 
         logger.info('Portfolio media uploaded', { customerId: data.customer_id, files: media.length })
 
+        // Registration step 4 (Build Your Portfolio) is done once the talent has a photo or video
+        const progress = await registerModel.updateCompletedSteps(data.customer_id, (steps) => [...steps, 4])
+
         return res.status(201).json({
             success: true,
             message: 'Portfolio media uploaded successfully',
@@ -190,6 +195,7 @@ const uploadPortfolioMedia = async (req, res) => {
                 media,
                 photos: { uploaded_count: saved.counts.portfolioImage, max_count: MEDIA_FIELDS.photos.limit },
                 videos: { uploaded_count: saved.counts.portfolioVideo, max_count: MEDIA_FIELDS.videos.limit },
+                ...progressData(progress),
             },
         })
     } catch (error) {

@@ -41,6 +41,8 @@ const wlCustomers = mysqlTable("wl_customers", {
 	deviceId: text("device_id").notNull(),
 	biography: text().notNull(),
 	isFeePaid: mysqlEnum("is_fee_paid", ['0','1']).default('0').notNull(),
+	// Talent registration: completed profile steps, e.g. "1,2,4" (src/utils/registrationProgress.js)
+	profileCompletedSteps: varchar("profile_completed_steps", { length: 20 }).default('').notNull(),
 },
 (table) => [
 	index("idx_customer_created").on(table.accountCreatedDate),

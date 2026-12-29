@@ -10,6 +10,7 @@ const { generateOtp, hashOtp, isOtpMatch } = require('../../services/otp')
 const { appId, deviceId } = require('./register.validation')
 const registerModel = require('../../models/talent/register.model')
 const loginModel = require('../../models/talent/login.model')
+const { PROFILE_STEPS, pendingSteps, progressData } = require('../../utils/registrationProgress')
 
 const PROVIDER_NAMES = { google: 'Google', apple: 'Apple' }
 const TOKEN_LIFETIME = { remember: { expiresIn: '30d', days: 30 }, session: { expiresIn: '1d', days: 1 } }
@@ -187,10 +188,16 @@ const sendLoginSuccess = async (req, res, customer, method, body, extra) => {
 
     const lifetime = remember ? TOKEN_LIFETIME.remember : TOKEN_LIFETIME.session
     const isMobileVerified = Boolean(extra?.isMobileVerified ?? customer.isMobileVerified)
+    // Talent: current_step / next_step, so the app can resume the registration (organizations: no keys)
+    const progress = customer.customerType === '1' ? await registerModel.findRegistrationProgress(customer.customerId) : null
+    const pending = progress ? pendingSteps(progress.completedSteps) : []
+    const pendingTitle = pending.length ? PROFILE_STEPS.find((item) => item.step === pending[0]).title : null
 
     return res.status(200).json({
         success: true,
-        message: 'Logged in successfully',
+        message: pendingTitle
+            ? `Logged in successfully. Please complete your profile: step ${pending[0]} (${pendingTitle}) is pending.`
+            : 'Logged in successfully',
         data: {
             mobile_number: customer.mobileNumber,
             token: generateToken(customer.customerId, lifetime.expiresIn),
@@ -208,6 +215,9 @@ const sendLoginSuccess = async (req, res, customer, method, body, extra) => {
                 is_fee_paid: customer.isFeePaid === '1',
                 profile_image_url: await resolveImageUrl(req, 'customers', customer.profileImage),
             },
+            ...(progress
+                ? { ...progressData(progress), is_profile_completed: pending.length === 0, pending_steps: pending }
+                : {}),
         },
     })
 }

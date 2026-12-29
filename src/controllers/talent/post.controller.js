@@ -9,7 +9,8 @@ const { appId, deviceId, idList, cleanText } = require('./register.validation')
 const { PORTFOLIO_MEDIA_DIR, MEDIA_FIELDS } = require('./portfolioMedia.controller')
 const postModel = require('../../models/talent/post.model')
 
-// media_type of each file: 0 = image, 1 = video (same checks and limits as portfolio photos / videos)
+// Media types (stored in wl_post_media.media_type): 0 = image, 1 = video. Found from each file's content;
+// same checks and limits as portfolio photos / videos.
 const MEDIA_TYPES = {
     0: { ...MEDIA_FIELDS.photos, name: 'image' },
     1: { ...MEDIA_FIELDS.videos, name: 'video' },
@@ -28,16 +29,6 @@ const optionalText = (label, max) => z.preprocess(
         .transform((value) => value ?? null)
 )
 
-// "0,1,0", ["0","1"] or media_type[0], media_type[1] -> ['0', '1', '0']
-const mediaTypeList = z.preprocess(
-    (value) => {
-        if (value === undefined || value === '') return undefined
-        const list = Array.isArray(value) ? value : String(value).replace(/^\[|\]$/g, '').split(',')
-        return list.map((item) => String(item).replace(/"/g, '').trim())
-    },
-    z.array(z.enum(['0', '1'], { error: 'Media type must be 0 (image) or 1 (video) for each file' })).optional()
-)
-
 // Every field is optional; a post needs a description or at least one photo / video (checked in the controller)
 const postSchema = z.strictObject({
     app_id: appId,
@@ -54,7 +45,6 @@ const postSchema = z.strictObject({
         (value) => blankToUndefined(value) ?? 'public',
         z.enum(VISIBILITY, { error: `Visibility must be one of: ${VISIBILITY.join(', ')}` })
     ),
-    media_type: mediaTypeList,
 })
 
 const sendError = (res, status, message, field = null) => res.status(status).json({ success: false, message, field })
@@ -97,32 +87,20 @@ const removeFile = async (filePath) => {
     }
 }
 
-// Each uploaded file -> { file, mediaType, extension } or { error } (type from media_type, or from the content)
-const checkMediaFiles = async (files, mediaTypes) => {
-    // One media type for several files applies to all of them (media_type: 0 with 3 images)
-    if (mediaTypes?.length === 1 && files.length > 1) mediaTypes = files.map(() => mediaTypes[0])
-    if (mediaTypes && mediaTypes.length !== files.length) {
-        return { error: `Send one media type per file (${files.length} file${files.length === 1 ? '' : 's'}, ${mediaTypes.length} media type${mediaTypes.length === 1 ? '' : 's'})`, field: 'media_type' }
-    }
-
+// Each uploaded file -> { file, mediaType, extension } or { error }. Images and videos can be mixed in any order;
+// the type of each file is found from its content.
+const checkMediaFiles = async (files) => {
     const checked = []
     for (const [index, file] of files.entries()) {
         const start = await readFileStart(file.path)
         if (!start) return { error: `File ${index + 1} is not a valid image or video`, field: 'media' }
 
-        // Declared type, or the type found in the file content
-        const mediaType = mediaTypes?.[index]
-            ?? Object.keys(MEDIA_TYPES).find((type) => MEDIA_TYPES[type].detect(start))
-        const settings = MEDIA_TYPES[mediaType]
-        const extension = settings?.detect(start)
-        if (!extension) {
-            return {
-                error: settings
-                    ? `File ${index + 1} must be a valid ${settings.typesText} ${settings.name} (media type ${mediaType})`
-                    : `File ${index + 1} must be an image (${MEDIA_TYPES[0].typesText}) or a video (${MEDIA_TYPES[1].typesText})`,
-                field: 'media',
-            }
+        const mediaType = Object.keys(MEDIA_TYPES).find((type) => MEDIA_TYPES[type].detect(start))
+        if (!mediaType) {
+            return { error: `File ${index + 1} must be an image (${MEDIA_TYPES[0].typesText}) or a video (${MEDIA_TYPES[1].typesText})`, field: 'media' }
         }
+        const settings = MEDIA_TYPES[mediaType]
+        const extension = settings.detect(start)
         if (file.size > settings.maxSizeMb * 1024 * 1024) {
             return { error: `Each ${settings.name} must be ${settings.maxSizeMb} MB or smaller`, field: 'media' }
         }
@@ -174,9 +152,8 @@ const createPost = async (req, res) => {
         if (data.customer_id && data.customer_id !== customerId) return sendError(res, 403, 'You are not logged in to this account', 'customer_id')
 
         const files = req.files ?? []
-        const checked = await checkMediaFiles(files, data.media_type)
+        const checked = await checkMediaFiles(files)
         if (checked.error) return sendError(res, 400, checked.error, checked.field)
-        if (!files.length && data.media_type?.length) return sendError(res, 400, 'Media type was sent without files', 'media_type')
         if (!files.length && !data.description) return sendError(res, 400, 'Write something or add a photo / video to post', 'description')
 
         const talent = await postModel.findTalent(customerId)

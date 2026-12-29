@@ -118,7 +118,12 @@ app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/masterData
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/verification.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/project.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/applicant.routes'))
-app.use(`${env.apiBasePath}/auth`, require('./src/routes/plan.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/plan.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/payment.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/support.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/postReport.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/myApplication.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/result.routes'))
 
 
 // Unknown API path (instead of the HTML "Cannot POST" page)

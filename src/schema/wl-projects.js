@@ -33,6 +33,8 @@ const wlProjects = mysqlTable("wl_projects", {
 	talentPayment: decimal("talent_payment", { precision: 10, scale: 2 }),
 	status: mysqlEnum(['draft','published','closed']).default('draft').notNull(),
 	publishedAt: datetime("published_at", { mode: 'string'}),
+	// Results screens show the project only after this is set
+	resultsAnnouncedAt: datetime("results_announced_at", { mode: 'string'}),
 	createdAt: datetime("created_at", { mode: 'string'}).default(sql`(CURRENT_TIMESTAMP)`).notNull(),
 	updatedAt: datetime("updated_at", { mode: 'string'}),
 },

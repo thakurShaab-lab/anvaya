@@ -65,6 +65,8 @@ const purchaseFields = {
     customerPlanId: wlCustomerPlans.customerPlanId,
     planId: wlCustomerPlans.planId,
     planName: wlCustomerPlans.planName,
+    durationValue: wlCustomerPlans.durationValue,
+    durationUnit: wlCustomerPlans.durationUnit,
     amount: wlCustomerPlans.amount,
     currency: wlCustomerPlans.currency,
     transactionRef: wlCustomerPlans.transactionRef,

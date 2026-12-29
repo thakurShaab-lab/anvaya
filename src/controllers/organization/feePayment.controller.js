@@ -1,8 +1,11 @@
+const crypto = require('crypto')
 const logger = require('../../utils/logger')
 const { sendValidationError } = require('../../utils/validationError')
 const feePaymentModel = require('../../models/organization/feePayment.model')
 const registrationFeeModel = require('../../models/organization/registrationFee.model')
 const { feeSchema } = require('./registrationFee.controller')
+const registerModel = require('../../models/talent/register.model')
+const { progressData } = require('../../utils/registrationProgress')
 
 const sendError = (res, status, message, field = null) => {
     return res.status(status).json({ success: false, message, field })
@@ -42,7 +45,16 @@ const payRegistrationFee = async (req, res) => {
         const feePaise = toPaise(fee.feeAmount)
         const gstPaise = Math.round((feePaise * toPaise(fee.gstPercent)) / 10000)
 
-        const marked = await feePaymentModel.markFeePaid(customerId)
+        const transactionRef = `ANVR${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(4).toString('hex').toUpperCase()}`
+        const marked = await feePaymentModel.markFeePaid(customerId, {
+            customerType,
+            transactionRef,
+            feeAmount: toRupees(feePaise).toFixed(2),
+            gstPercent: Number(fee.gstPercent).toFixed(2),
+            gstAmount: toRupees(gstPaise).toFixed(2),
+            totalAmount: toRupees(feePaise + gstPaise).toFixed(2),
+            currency: fee.currency,
+        })
         if (!marked) return sendError(res, 409, 'Registration fee is already paid', 'customer_id')
 
         logger.info('Registration fee marked as paid', { customerId, customerType, total: toRupees(feePaise + gstPaise) })
@@ -54,11 +66,14 @@ const payRegistrationFee = async (req, res) => {
                 customer_id: customerId,
                 customer_type: Number(customerType),
                 is_fee_paid: true,
+                transaction_ref: transactionRef,
                 currency: fee.currency,
                 registration_fee: toRupees(feePaise),
                 gst_percent: Number(fee.gstPercent),
                 gst_amount: toRupees(gstPaise),
                 total_paid: toRupees(feePaise + gstPaise),
+                // Talent: where to continue (profile steps); organizations: no keys
+                ...(customerType === '1' ? progressData(await registerModel.findRegistrationProgress(customerId)) : {}),
             },
         })
     } catch (error) {

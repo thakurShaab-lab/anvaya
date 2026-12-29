@@ -6,6 +6,7 @@ const { wlExperienceLevels } = require('../../schema/wl-experience-levels')
 const { wlTalentSkills } = require('../../schema/wl-talent-skills')
 const { wlProjects } = require('../../schema/wl-projects')
 const { wlProjectApplications } = require('../../schema/wl-project-applications')
+const { wlApplicationStatusHistory } = require('../../schema/wl-application-status-history')
 
 const applicantName = sql`TRIM(CONCAT(${wlCustomers.firstName}, ' ', ${wlCustomers.lastName}))`
 const applicantAge = sql`TIMESTAMPDIFF(YEAR, ${wlCustomers.dateOfBirth}, CURDATE())`
@@ -145,12 +146,16 @@ const findApplication = async (applicationId, projectId) => {
     return application || null
 }
 
-const updateApplicationStatus = async (applicationId, projectId, status) => {
-    await db
+// Also saves the change in the status history (dates on the talent's Application Status timeline)
+const updateApplicationStatus = async (applicationId, projectId, status) => db.transaction(async (tx) => {
+    const [result] = await tx
         .update(wlProjectApplications)
         .set({ status, updatedAt: sql`NOW()` })
         .where(and(eq(wlProjectApplications.applicationId, applicationId), eq(wlProjectApplications.projectId, projectId)))
-}
+    if (result.affectedRows > 0) {
+        await tx.insert(wlApplicationStatusHistory).values({ applicationId, status, createdAt: sql`NOW()` })
+    }
+})
 
 module.exports = {
     findProject,

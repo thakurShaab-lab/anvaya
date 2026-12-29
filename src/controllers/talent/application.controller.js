@@ -606,6 +606,55 @@ const applyToProject = async (req, res) => {
     }
 }
 
+// "Nritya Utsav 2026", id 4817, applied in 2026 -> "ANV-NU26-04817" (initials of the first two words of the project)
+const applicationCode = (application, projectName) => {
+    const initials = String(projectName || '').split(/\s+/).map((word) => word.replace(/[^a-z]/gi, '')[0]).filter(Boolean)
+        .slice(0, 2).join('').toUpperCase() || 'PR'
+    return `ANV-${initials}${String(application.appliedAt).slice(2, 4)}-${String(application.applicationId).padStart(5, '0')}`
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+// "2026-10-06 09:41:00" -> "6 Oct 2026, 9:41 AM"
+const dateTimeText = (value) => {
+    const [year, month, day] = String(value).slice(0, 10).split('-').map(Number)
+    const [hours, minutes] = String(value).slice(11, 16).split(':').map(Number)
+    return `${day} ${MONTHS[month - 1]} ${year}, ${hours % 12 || 12}:${String(minutes).padStart(2, '0')} ${hours < 12 ? 'AM' : 'PM'}`
+}
+
+// POST /project/apply/submitted: Application Submitted screen (after Submit, or after paying the fee)
+const getApplicationSubmitted = async (req, res) => {
+    const result = formSchema.safeParse(req.body ?? {})
+    if (!result.success) return sendBadRequest(res, result.error)
+
+    try {
+        const context = await loadApplication(req, res, result.data)
+        if (!context) return null
+        const { application, project } = context
+        if (!application || application.status === 'draft') return sendError(res, 409, 'Please submit your application first', 'project_id')
+        if (application.paymentStatus === 'pending') {
+            return sendError(res, 409, 'Please pay the application fee to complete your application', 'project_id')
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: 'Your application has been successfully submitted.',
+            data: {
+                application_id: application.applicationId,
+                application_code: applicationCode(application, project.projectName),
+                project_id: project.projectId,
+                project_name: project.projectName,
+                status: application.status,
+                payment_status: application.paymentStatus,
+                submitted_at: String(application.appliedAt).slice(0, 19),
+                submission_date_text: dateTimeText(application.appliedAt),
+            },
+        })
+    } catch (error) {
+        return handleServerError(res, error, 'Application submitted')
+    }
+}
+
 module.exports = {
     loadApplication,
     calculateFees,
@@ -618,6 +667,9 @@ module.exports = {
     saveMedia,
     removeApplicationFile,
     applyToProject,
+    getApplicationSubmitted,
+    applicationCode,
+    dateTimeText,
     SOUTH_INDIA_STATES,
     eligibilityProblem,
 }

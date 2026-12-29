@@ -66,6 +66,8 @@ router.post('/project/apply/media', uploadFields(['audition_photos', 'intro_vide
 router.post('/project/apply/remove-file', parseFormData, requireValidDevice, requireLogin, application.removeApplicationFile)
 // Step 4 Submit Application
 router.post('/project/apply', parseFormData, requireValidDevice, requireLogin, application.applyToProject)
+// Application Submitted screen (free: after Submit; paid: after paying the fee)
+router.post('/project/apply/submitted', parseFormData, requireValidDevice, requireLogin, application.getApplicationSubmitted)
 
 const paymentLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,

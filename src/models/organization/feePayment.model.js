@@ -1,6 +1,7 @@
 const { and, eq, sql } = require('drizzle-orm')
 const db = require('../../config/drizzle')
 const { wlCustomers } = require('../../schema/wl-customers')
+const { wlRegistrationPayments } = require('../../schema/wl-registration-payments')
 
 const findCustomerForFeePayment = async (customerId) => {
     const [customer] = await db
@@ -18,12 +19,16 @@ const findCustomerForFeePayment = async (customerId) => {
     return customer || null
 }
 
-const markFeePaid = async (customerId) => {
-    const [result] = await db.update(wlCustomers)
+// Marks the fee paid and saves the payment (Payment History / invoice), together.
+// Returns false when the fee was already paid.
+const markFeePaid = async (customerId, payment) => db.transaction(async (tx) => {
+    const [result] = await tx.update(wlCustomers)
         .set({ isFeePaid: '1', updatedAt: sql`NOW()` })
         .where(and(eq(wlCustomers.customerId, customerId), eq(wlCustomers.isFeePaid, '0')))
+    if (result.affectedRows !== 1) return false
 
-    return result.affectedRows === 1
-}
+    await tx.insert(wlRegistrationPayments).values({ ...payment, customerId, status: 'success', paidAt: sql`NOW()` })
+    return true
+})
 
 module.exports = { findCustomerForFeePayment, markFeePaid }

@@ -10,6 +10,7 @@ const env = require('../../config/env')
 const { verifySocialToken } = require('../../services/socialAuth')
 const { generateOtp, hashOtp, isOtpMatch } = require('../../services/otp')
 const registerModel = require('../../models/talent/register.model')
+const { profileStepsDone, progressData } = require('../../utils/registrationProgress')
 const { FILE_FIELDS, checkOrganizationFiles, saveOrganizationFiles, removeFiles } = require('../../utils/organizationFiles')
 const {
     profileSchema, cleanText, parseRegisterForm, verifyOtpSchema, resendOtpSchema,
@@ -69,6 +70,9 @@ const accountStatus = (body, needsOtp) => {
 // The response keeps the same structure for both customer types; those values are null for organizations.
 const ORGANIZATION_PENDING_MESSAGE = 'Registration submitted successfully. Your account will be activated after verification.'
 
+// Talent only: a new account has no profile steps done yet (organizations: no keys)
+const newRegistrationProgress = (customer) => (customer.customerType === '1' ? progressData({ completedSteps: '' }) : {})
+
 const sendSuccess = (res, customerId, customer) => {
     const isOrganization = customer.customerType === '2'
     return res.status(201).json({
@@ -77,6 +81,7 @@ const sendSuccess = (res, customerId, customer) => {
         data: {
             token: isOrganization ? null : generateToken(customerId),
             customer: customerData(customerId, customer),
+            ...newRegistrationProgress(customer),
         },
     })
 }
@@ -176,6 +181,7 @@ const registerWithEmail = async (req, res, body, uploads) => {
             message: isTalent ? 'Please verify the OTP sent on the provided mobile number.' : ORGANIZATION_PENDING_MESSAGE,
             data: {
                 customer: customerData(customerId, customer),
+                ...newRegistrationProgress(customer),
                 otp_expires_in_minutes: isTalent ? registerModel.OTP_EXPIRY_MINUTES : null,
                 ...(otp ? otpForResponse(otp) : {}),
             },
@@ -332,6 +338,8 @@ const verifyOtp = async (req, res) => {
             data: {
                 token: generateToken(customerId),
                 customer: customerData(customerId, { ...customer, isMobileVerified: true }),
+                // Next: registration fee screen (optional), then profile step 1
+                ...progressData(await registerModel.findRegistrationProgress(customerId)),
             },
         })
     } catch (error) {
@@ -514,6 +522,12 @@ const saveTalentProfile = async (req, res) => {
         logger.info('Talent profile saved', { customerId, created: !portfolio, image: Boolean(newImage) })
 
         const saved = await registerModel.findProfile(customerId)
+        // Steps 1-3 follow what is saved now; step 4 (portfolio media) is kept as it was
+        const progress = await registerModel.updateCompletedSteps(customerId, (steps) => [
+            ...steps.filter((step) => step === 4),
+            ...profileStepsDone(saved),
+        ])
+
         return res.status(200).json({
             success: true,
             message: portfolio ? 'Profile updated successfully' : 'Profile created successfully',
@@ -530,6 +544,7 @@ const saveTalentProfile = async (req, res) => {
                 experience_level: saved.experienceLevel,
                 languages: saved.languages,
                 specializations: saved.specializations,
+                ...progressData(progress),
             },
         })
     } catch (error) {

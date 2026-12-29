@@ -1,9 +1,9 @@
 const crypto = require('crypto')
 const { z } = require('zod')
-const { fields, sendError, sendBadRequest, handleServerError } = require('./organization/project.controller')
-const { PAYMENT_METHODS, UPI_PATTERN } = require('./talent/applicationPayment.controller')
-const { findCustomer } = require('../models/talent/experience.model')
-const planModel = require('../models/plan.model')
+const { fields, sendError, sendBadRequest, handleServerError } = require('../organization/project.controller')
+const { PAYMENT_METHODS, UPI_PATTERN } = require('./applicationPayment.controller')
+const { findCustomer } = require('../../models/talent/experience.model')
+const planModel = require('../../models/plan.model')
 
 const { id, baseFields } = fields
 
@@ -12,6 +12,7 @@ const PLAN_TYPES = { 1: 'free', 2: 'paid' }
 const DURATION_UNITS = { 1: 'day', 2: 'month', 3: 'year' }
 
 const plansSchema = z.strictObject({ ...baseFields })
+const currentPlanSchema = plansSchema
 
 const compareSchema = z.strictObject({
     ...baseFields,
@@ -302,4 +303,75 @@ const purchasePlan = async (req, res) => {
     }
 }
 
-module.exports = { getPlans, comparePlans, purchasePlan }
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+// "2026-10-06 10:00:00" -> Date (UTC midnight of that day), moved by addDays
+const dayOf = (value, addDays = 0) => {
+    const [year, month, day] = value.slice(0, 10).split('-').map(Number)
+    return new Date(Date.UTC(year, month - 1, day + addDays))
+}
+const isoDate = (date) => date.toISOString().slice(0, 10)
+const displayDate = (date) => `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`
+
+// Plan welcome / "My Plan" screen: the customer's active plan with its validity and renewal date.
+// Validity runs from the start day to the day before expiry; the plan renews (expires) on the expiry day.
+const getCurrentPlan = async (req, res) => {
+    const result = currentPlanSchema.safeParse(req.body ?? {})
+    if (!result.success) return sendBadRequest(res, result.error)
+
+    try {
+        const customer = await findPlanCustomer(req, res, result.data)
+        if (!customer) return undefined
+
+        const purchase = await planModel.findCurrentPurchase(result.data.customer_id)
+        if (!purchase) {
+            const freePlan = (await planModel.findActivePlans(customer.customerType)).find((plan) => !isPaidPlan(plan))
+            return res.status(200).json({
+                success: true,
+                message: 'You are on the free plan',
+                data: { has_plan: 0, plan_id: freePlan?.planId ?? null, plan_name: freePlan?.planName ?? null, plan_type: 'free' },
+            })
+        }
+
+        const period = billingPeriod(purchase)
+        const validFrom = dayOf(purchase.startsAt)
+        const expiresOn = purchase.expiresAt ? dayOf(purchase.expiresAt) : null
+        const validTo = expiresOn ? dayOf(purchase.expiresAt, -1) : null
+        const daysLeft = expiresOn ? Math.max(0, Math.ceil((new Date(`${purchase.expiresAt.replace(' ', 'T')}+05:30`) - Date.now()) / 86400000)) : null
+
+        return res.status(200).json({
+            success: true,
+            message: 'Current plan fetched successfully',
+            data: {
+                has_plan: 1,
+                customer_plan_id: purchase.customerPlanId,
+                plan_id: purchase.planId,
+                plan_name: purchase.planName,
+                billing_period: period.key,
+                billing_label: period.label,
+                // "Premium Plan · Yearly"
+                plan_title: `${purchase.planName} · ${period.label}`,
+                welcome_title: `Welcome to ANVAYA ${purchase.planName}`,
+                welcome_message: `Your ${customer.customerType === '2' ? 'organization profile' : 'profile'} now carries the ${purchase.planName} badge.`,
+                duration_text: durationText(purchase),
+                starts_at: purchase.startsAt,
+                expires_at: purchase.expiresAt,
+                valid_from: isoDate(validFrom),
+                valid_to: validTo ? isoDate(validTo) : null,
+                // "6 Oct 2026 – 5 Oct 2027"; "Lifetime" for a plan without duration
+                validity_text: validTo ? `${displayDate(validFrom)} – ${displayDate(validTo)}` : 'Lifetime',
+                renewal_date: expiresOn ? isoDate(expiresOn) : null,
+                renewal_date_text: expiresOn ? displayDate(expiresOn) : null,
+                days_left: daysLeft,
+                amount: Number(purchase.amount),
+                currency: purchase.currency,
+                transaction_ref: purchase.transactionRef,
+                payment_method: purchase.paymentMethod,
+            },
+        })
+    } catch (error) {
+        return handleServerError(res, error, 'Current plan fetch')
+    }
+}
+
+module.exports = { findPlanCustomer, billingPeriod, durationText, getPlans, comparePlans, purchasePlan, getCurrentPlan }

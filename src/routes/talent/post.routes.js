@@ -60,7 +60,7 @@ const removeUploadsOnFinish = (req, res, next) => {
 }
 
 // Talent (customer type 1), after login (Authorization: Bearer <token>). FormData, all optional except app_id / device_id:
-//   media (files, images and videos), media_type (0 = image, 1 = video, one per file in order, e.g. 0,1,0),
+//   media (files: several photos and videos together, any order; the type of each file is found from its content),
 //   description, talent_category_ids (e.g. 1,5,7; up to 3), location, visibility (public | followers_only | only_me),
 //   customer_id (if sent, must be the logged-in talent)
 router.post('/post/create', uploadMedia, removeUploadsOnFinish, requireValidDevice, requireLogin, createPost)

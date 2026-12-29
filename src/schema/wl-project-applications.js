@@ -1,4 +1,4 @@
-const { mysqlTable, mysqlEnum, primaryKey, index, unique, int, tinyint, decimal, varchar, datetime } = require("drizzle-orm/mysql-core");
+const { mysqlTable, mysqlEnum, primaryKey, index, unique, int, tinyint, decimal, varchar, text, datetime } = require("drizzle-orm/mysql-core");
 const { sql } = require("drizzle-orm");
 
 const wlProjectApplications = mysqlTable("wl_project_applications", {
@@ -6,8 +6,11 @@ const wlProjectApplications = mysqlTable("wl_project_applications", {
 	projectId: int("project_id", { unsigned: true }).notNull().references(() => wlProjects.projectId, { onDelete: "cascade", onUpdate: "cascade" } ),
 	customerId: int("customer_id", { unsigned: true }).notNull().references(() => wlCustomers.customerId, { onDelete: "cascade", onUpdate: "cascade" } ),
 	// draft = Apply for Audition not submitted yet (hidden from the organization and from counts)
-	status: mysqlEnum(['draft','applied','shortlisted','rejected']).default('applied').notNull(),
+	status: mysqlEnum(['draft','applied','under_review','shortlisted','selected','rejected']).default('applied').notNull(),
 	score: decimal({ precision: 3, scale: 1, unsigned: true }),
+	// Results: winner / runner up (selected applicants) and the judges' feedback
+	resultPosition: mysqlEnum("result_position", ['winner','runner_up']),
+	resultFeedback: text("result_feedback"),
 	applicationFee: decimal("application_fee", { precision: 10, scale: 2 }).default('0.00').notNull(),
 	// wl_site_settings.platform_fee at the time of submitting
 	platformFee: decimal("platform_fee", { precision: 10, scale: 2 }).default('0.00').notNull(),
