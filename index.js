@@ -122,6 +122,7 @@ app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/plan.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/payment.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/support.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/postReport.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/postEngagement.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/myApplication.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/result.routes'))
 
