@@ -223,6 +223,14 @@ const profileSchema = z.strictObject({
 
     profile_image: skipEmpty(z.never({ error: 'Profile image must be uploaded as a file' })),
 
+    // Optional: first word = first name, the rest = last name (same rules as full_name at sign up)
+    name: skipEmpty(z.string()
+        .transform(cleanText)
+        .pipe(z.string()
+            .min(2, 'Name must be at least 2 characters')
+            .max(100, 'Name must be 100 characters or less')
+            .regex(/^[\p{L}\p{M} .'-]+$/u, 'Name can contain only letters, spaces, dots, apostrophes and hyphens'))),
+
     date_of_birth: skipEmpty(z.string().trim()
         .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date of birth must be in YYYY-MM-DD format')
         .refine(isPastDate, 'Enter a valid date of birth')),

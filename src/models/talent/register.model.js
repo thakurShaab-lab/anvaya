@@ -334,6 +334,8 @@ const findNames = async (master, ids) => {
 const findProfile = async (customerId) => {
     const [customer] = await db
         .select({
+            firstName: wlCustomers.firstName,
+            lastName: wlCustomers.lastName,
             profileImage: wlCustomers.profileImage,
             dateOfBirth: wlCustomers.dateOfBirth,
             gender: wlCustomers.gender,

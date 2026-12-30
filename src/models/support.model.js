@@ -1,7 +1,8 @@
-const { and, asc, eq, inArray, like, or, sql } = require('drizzle-orm')
+const { and, asc, desc, eq, inArray, like, or, sql } = require('drizzle-orm')
 const db = require('../config/drizzle')
 const { wlFaq } = require('../schema/wl-faq')
 const { wlCmsPages } = require('../schema/wl-cms-pages')
+const { wlSupportTickets } = require('../schema/wl-support-tickets')
 
 // "50%_off" -> "50\%\_off" so the search text is matched literally inside LIKE
 const escapeLike = (text) => text.replace(/[\\%_]/g, (char) => `\\${char}`)
@@ -36,4 +37,44 @@ const findCmsPages = async (friendlyUrls) => db
     .from(wlCmsPages)
     .where(and(eq(wlCmsPages.status, '1'), inArray(wlCmsPages.friendlyUrl, friendlyUrls)))
 
-module.exports = { findFaqs, findCmsPages }
+// ---------- Support tickets ----------
+
+const ticketFields = {
+    ticketId: wlSupportTickets.ticketId,
+    category: wlSupportTickets.category,
+    subject: wlSupportTickets.subject,
+    description: wlSupportTickets.description,
+    screenshot: wlSupportTickets.screenshot,
+    status: wlSupportTickets.status,
+    adminReply: wlSupportTickets.adminReply,
+    createdAt: wlSupportTickets.createdAt,
+    updatedAt: wlSupportTickets.updatedAt,
+    resolvedAt: wlSupportTickets.resolvedAt,
+}
+
+const findTicket = async (ticketId, customerId) => {
+    const [ticket] = await db
+        .select(ticketFields)
+        .from(wlSupportTickets)
+        .where(and(eq(wlSupportTickets.ticketId, ticketId), eq(wlSupportTickets.customerId, customerId)))
+        .limit(1)
+    return ticket || null
+}
+
+// values: { category, subject, description, screenshot }; returns the saved ticket
+const createTicket = async (customerId, values) => {
+    const [result] = await db.insert(wlSupportTickets).values({ customerId, ...values, createdAt: sql`NOW()` })
+    return findTicket(result.insertId, customerId)
+}
+
+// The customer's tickets, newest first, with the total
+const listTickets = async (customerId, { status, limit, offset }) => {
+    const where = and(eq(wlSupportTickets.customerId, customerId), status ? eq(wlSupportTickets.status, status) : undefined)
+    const [rows, [{ total }]] = await Promise.all([
+        db.select(ticketFields).from(wlSupportTickets).where(where).orderBy(desc(wlSupportTickets.ticketId)).limit(limit).offset(offset),
+        db.select({ total: sql`COUNT(*)`.mapWith(Number) }).from(wlSupportTickets).where(where),
+    ])
+    return { rows, total }
+}
+
+module.exports = { findFaqs, findCmsPages, findTicket, createTicket, listTickets }

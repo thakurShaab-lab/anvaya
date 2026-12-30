@@ -417,4 +417,4 @@ const listSavedOpportunities = async (req, res) => {
     }
 }
 
-module.exports = { listOpportunities, getOpportunityDetails, saveOpportunity, listSavedOpportunities }
+module.exports = { listOpportunities, getOpportunityDetails, saveOpportunity, listSavedOpportunities, findTalent }

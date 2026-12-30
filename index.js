@@ -126,6 +126,9 @@ app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/postEngagement.r
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/myApplication.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/result.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/notification.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/search.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/message.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/privacy.routes'))
 
 
 // Unknown API path (instead of the HTML "Cannot POST" page)
@@ -149,6 +152,9 @@ app.use((error, req, res, next) => {
 const server = app.listen(env.port, '127.0.0.1', () => {
     logger.info(`Anvaya Backend APIs listening on port ${env.port} (${env.nodeEnv})`)
 })
+
+// Real-time messages (Socket.IO, path /socket.io on the same port)
+require('./src/config/socket').initSocket(server)
 
 process.on('unhandledRejection', (reason) => {
   logger.error('Unhandled rejection', { reason })

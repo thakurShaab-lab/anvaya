@@ -7,6 +7,8 @@ const PROFILE_STEPS = [
     { step: 4, key: 'portfolio', title: 'Build Your Portfolio' }, // POST /portfolio-media: at least one photo or video
 ]
 const ALL_STEPS = PROFILE_STEPS.map((item) => item.step)
+// next_step when every step is completed
+const ALL_STEPS_DONE = 6
 
 // "1,2,4" -> [1, 2, 4]
 const parseSteps = (value) => [...new Set(String(value || '').split(',').map(Number))]
@@ -35,7 +37,7 @@ const pendingSteps = (completedSteps) => {
 
 // Response keys. current_step = first step not completed yet (where to resume);
 // next_step = the screen to open next: the first pending step after the furthest completed one,
-// otherwise the first pending step (a skipped earlier step). Both null when all four steps are done.
+// otherwise the first pending step (a skipped earlier step); 6 (ALL_STEPS_DONE) when all four steps are done.
 const progressData = ({ completedSteps }) => {
     const completed = parseSteps(completedSteps)
     const pending = pendingSteps(completedSteps)
@@ -43,7 +45,7 @@ const progressData = ({ completedSteps }) => {
 
     return {
         // current_step: pending[0] ?? null,
-        next_step: pending.find((step) => step > furthest) ?? pending[0] ?? null,
+        next_step: pending.find((step) => step > furthest) ?? pending[0] ?? ALL_STEPS_DONE,
     }
 }
 

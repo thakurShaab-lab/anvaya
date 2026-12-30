@@ -6,6 +6,7 @@ const { appId, deviceId } = require('./register.validation')
 const { listTalentCategories } = require('../../models/talent/category.model')
 const homeModel = require('../../models/talent/home.model')
 const { countUnread } = require('../../models/notification.model')
+const messageModel = require('../../models/message.model')
 
 // Server folders of the images
 const IMAGE_DIRS = {
@@ -14,9 +15,6 @@ const IMAGE_DIRS = {
     project: 'projects',
     customer: 'customers', // talent profile images and organization logos
 }
-
-// Not available yet: static until messages exist
-const MESSAGE_COUNT = 0
 
 const homeSchema = z.strictObject({
     app_id: appId,
@@ -109,7 +107,7 @@ const getHomePage = async (req, res) => {
             return sendError(res, 403, 'This app / device is not registered for this account', 'device_id')
         }
 
-        const [banners, categories, recommended, trending, nearby, deadlines, organizations, results, unread] = await Promise.all([
+        const [banners, categories, recommended, trending, nearby, deadlines, organizations, results, unread, unreadMessages] = await Promise.all([
             homeModel.listBanners(),
             listTalentCategories(),
             homeModel.listRecommendedProjects(talent),
@@ -119,6 +117,7 @@ const getHomePage = async (req, res) => {
             homeModel.listFeaturedOrganizations(),
             homeModel.listLatestResults(),
             countUnread(talent.customerId),
+            messageModel.countUnread(talent.customerId),
         ])
 
         const projectLists = [recommended, trending, nearby, deadlines]
@@ -156,7 +155,7 @@ const getHomePage = async (req, res) => {
                         city: talent.city,
                         state: talent.state,
                     },
-                    message_count: MESSAGE_COUNT,
+                    message_count: unreadMessages,
                     notification_count: Object.values(unread).reduce((sum, count) => sum + count, 0),
                 },
                 // 2. Banners

@@ -197,4 +197,5 @@ module.exports = {
     readNotification,
     readAllNotifications,
     countUnreadNotifications,
+    checkCustomer,
 }

@@ -8,6 +8,7 @@ const { PORTFOLIO_MEDIA_DIR } = require('./portfolioMedia.controller')
 const applicationModel = require('../../models/talent/application.model')
 const portfolioModel = require('../../models/talent/portfolio.model')
 const profileModel = require('../../models/talent/profile.model')
+const registerModel = require('../../models/talent/register.model')
 
 const { id, baseFields } = fields
 
@@ -15,6 +16,12 @@ const { id, baseFields } = fields
 const talentSchema = z.strictObject({
     ...baseFields,
     talent_id: id('Talent ID'),
+})
+
+// Profile screen: talent_id optional; without it the logged-in talent's own profile is returned
+const profileSchema = z.strictObject({
+    ...baseFields,
+    talent_id: z.preprocess((value) => (value === '' || value === null ? undefined : value), id('Talent ID').optional()),
 })
 
 // Follow and unfollow are one API: is_following = 1 follows, 0 unfollows
@@ -28,6 +35,14 @@ const followSchema = talentSchema.extend({
 
 // Not available yet: no subscription table
 const IS_PREMIUM = false
+
+// Full years from "YYYY-MM-DD" to today in India; null without a date of birth
+const ageFrom = (dateOfBirth) => {
+    if (!dateOfBirth) return null
+    const [year, month, day] = String(dateOfBirth).slice(0, 10).split('-').map(Number)
+    const [nowYear, nowMonth, nowDay] = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10).split('-').map(Number)
+    return nowYear - year - (nowMonth < month || (nowMonth === month && nowDay < day) ? 1 : 0)
+}
 
 const shareUrl = (talentId) => `${env.shareBaseUrl}/talent/${talentId}`
 const followStatus = (following) => (following ? 'following' : 'not_following')
@@ -64,19 +79,19 @@ const checkRequest = async (req, res, schema) => {
     return data
 }
 
-// POST /talent/profile: a talent's profile as seen by the logged-in talent (also works for their own profile)
+// POST /talent/profile: a talent's profile as seen by the logged-in talent; no talent_id = their own profile
 const getTalentProfile = async (req, res) => {
     try {
-        const data = await checkRequest(req, res, talentSchema)
+        const data = await checkRequest(req, res, profileSchema)
         if (!data) return null
 
-        const talent = await profileModel.findTalent(data.talent_id)
+        const talent = await profileModel.findTalent(data.talent_id ?? data.customer_id)
         if (!talent) return sendError(res, 404, 'Talent not found', 'talent_id')
 
         const isOwnProfile = data.customer_id === talent.customerId
         const following = isOwnProfile ? false : await profileModel.isFollowing(data.customer_id, talent.customerId)
 
-        const [{ skills, specializations }, media, achievements, followers, followingTotal, posts, projects, awards] = await Promise.all([
+        const [{ skills, specializations }, media, achievements, followers, followingTotal, posts, projects, awards, saved] = await Promise.all([
             profileModel.findSkills(talent.customerId),
             portfolioModel.findPortfolioMedia(talent.customerId),
             portfolioModel.findAchievements(talent.customerId),
@@ -85,6 +100,8 @@ const getTalentProfile = async (req, res) => {
             profileModel.visiblePostsCount(talent.customerId, { isOwnProfile, following }),
             profileModel.projectsCount(talent.customerId),
             profileModel.awardsCount(talent.customerId),
+            // Saved selections, as in the POST /profile response (Edit Profile)
+            registerModel.findProfile(talent.customerId),
         ])
 
         // Portfolio grid: photos and videos, newest first; certificates are listed separately
@@ -153,6 +170,26 @@ const getTalentProfile = async (req, res) => {
                     })),
                 },
                 certificates: { count: certificateItems.length, items: certificateItems },
+                // The talent's saved profile values: date of birth / age, location, and selections [{ id, name }]
+                // (skills also have category_id); experience_level { id, name } or null
+                selected: {
+                    date_of_birth: saved.dateOfBirth || null,
+                    age: ageFrom(saved.dateOfBirth),
+                    // The profile address saved by POST /profile; text = "Jaipur, Rajasthan"
+                    location: {
+                        address: saved.address?.address || null,
+                        city: saved.address?.city || null,
+                        state: saved.address?.state || null,
+                        zipcode: saved.address?.zipcode || null,
+                        country: saved.address?.country || null,
+                        text: [saved.address?.city, saved.address?.state].filter(Boolean).join(', ') || null,
+                    },
+                    talent_category: saved.talentCategories,
+                    talent_skills: saved.talentSkills,
+                    languages: saved.languages,
+                    experience_level: saved.experienceLevel,
+                    specializations: saved.specializations,
+                },
             },
         })
     } catch (error) {

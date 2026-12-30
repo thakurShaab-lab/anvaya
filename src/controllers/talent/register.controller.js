@@ -493,6 +493,7 @@ const saveTalentProfile = async (req, res) => {
 
 
         const customerFields = {}
+        if (body.name !== undefined) Object.assign(customerFields, splitFullName(body.name))
         if (body.date_of_birth !== undefined) customerFields.dateOfBirth = body.date_of_birth
         if (body.gender !== undefined) customerFields.gender = body.gender
         if (body.biography !== undefined) customerFields.biography = body.biography
@@ -533,6 +534,9 @@ const saveTalentProfile = async (req, res) => {
             message: portfolio ? 'Profile updated successfully' : 'Profile created successfully',
             data: {
                 customer_id: customerId,
+                name: [saved.firstName, saved.lastName].filter(Boolean).join(' '),
+                first_name: saved.firstName,
+                last_name: saved.lastName,
                 profile_image: saved.profileImage || null,
                 profile_image_url: await resolveImageUrl(req, PROFILE_IMAGE_DIR, saved.profileImage),
                 date_of_birth: saved.dateOfBirth || null,
