@@ -5,7 +5,7 @@ const wlCustomersAchievement = mysqlTable("wl_customers_achievement", {
 	customerId: int("customer_id", { unsigned: true }).notNull().references(() => wlCustomers.customerId, { onDelete: "cascade", onUpdate: "cascade" } ),
 	title: varchar({ length: 100 }).notNull(),
 	awardedBy: varchar("awarded_by", { length: 150 }).notNull(),
-	description: text(),
+	description: text().notNull(),
 	year: varchar({ length: 4 }).notNull(),
 	attachment: varchar({ length: 1000 }),
 	sortOrder: smallint("sort_order", { unsigned: true }).default(0).notNull(),

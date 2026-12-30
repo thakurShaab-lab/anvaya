@@ -1,11 +1,10 @@
-const { mysqlTable, mysqlEnum, primaryKey, index, unique, int, char, decimal, varchar, datetime } = require("drizzle-orm/mysql-core");
+const { mysqlTable, mysqlEnum, primaryKey, index, unique, int, decimal, char, varchar, datetime } = require("drizzle-orm/mysql-core");
 const { sql } = require("drizzle-orm");
 
-// Application fee payments (Application Fee screen). gateway = 'manual' until a payment gateway is added.
 const wlApplicationPayments = mysqlTable("wl_application_payments", {
 	paymentId: int("payment_id", { unsigned: true }).autoincrement().notNull(),
-	applicationId: int("application_id", { unsigned: true }).notNull(),
-	customerId: int("customer_id", { unsigned: true }).notNull(),
+	applicationId: int("application_id", { unsigned: true }).notNull().references(() => wlProjectApplications.applicationId, { onDelete: "cascade", onUpdate: "cascade" } ),
+	customerId: int("customer_id", { unsigned: true }).notNull().references(() => wlCustomers.customerId, { onDelete: "cascade", onUpdate: "cascade" } ),
 	transactionRef: varchar("transaction_ref", { length: 40 }).notNull(),
 	amount: decimal({ precision: 10, scale: 2 }).notNull(),
 	currency: char({ length: 3 }).default('INR').notNull(),

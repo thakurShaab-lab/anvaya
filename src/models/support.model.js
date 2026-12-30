@@ -10,7 +10,6 @@ const escapeLike = (text) => text.replace(/[\\%_]/g, (char) => `\\${char}`)
 const findFaqs = async (search) => db
     .select({
         faqId: wlFaq.faqId,
-        parentId: wlFaq.faqParentId,
         question: wlFaq.faqQuestion,
         answer: wlFaq.faqAnswer,
     })

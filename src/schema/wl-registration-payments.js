@@ -1,10 +1,9 @@
-const { mysqlTable, mysqlEnum, primaryKey, index, unique, int, char, decimal, varchar, datetime } = require("drizzle-orm/mysql-core");
+const { mysqlTable, mysqlEnum, primaryKey, index, unique, int, decimal, char, varchar, datetime } = require("drizzle-orm/mysql-core");
 const { sql } = require("drizzle-orm");
 
-// Registration fee payments. gateway = 'manual' until a payment gateway is added.
 const wlRegistrationPayments = mysqlTable("wl_registration_payments", {
 	registrationPaymentId: int("registration_payment_id", { unsigned: true }).autoincrement().notNull(),
-	customerId: int("customer_id", { unsigned: true }).notNull(),
+	customerId: int("customer_id", { unsigned: true }).notNull().references(() => wlCustomers.customerId, { onDelete: "cascade", onUpdate: "cascade" } ),
 	customerType: mysqlEnum("customer_type", ['1','2']).notNull(),
 	transactionRef: varchar("transaction_ref", { length: 40 }).notNull(),
 	feeAmount: decimal("fee_amount", { precision: 10, scale: 2 }).notNull(),

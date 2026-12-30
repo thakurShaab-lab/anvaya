@@ -1,4 +1,4 @@
-const { asc, desc, eq } = require('drizzle-orm')
+const { asc, desc, eq, sql } = require('drizzle-orm')
 const db = require('../../config/drizzle')
 const { wlTalentSkills } = require('../../schema/wl-talent-skills')
 const { wlExperienceLevels } = require('../../schema/wl-experience-levels')
@@ -25,8 +25,9 @@ const MASTER_LISTS = {
         columns: {
             id: wlExperienceLevels.experienceId,
             name: wlExperienceLevels.experienceLabel,
-            min_years: wlExperienceLevels.minYears,
-            max_years: wlExperienceLevels.maxYears,
+            // 0 when not set
+            min_years: sql`COALESCE(${wlExperienceLevels.minYears}, 0)`.mapWith(Number),
+            max_years: sql`COALESCE(${wlExperienceLevels.maxYears}, 0)`.mapWith(Number),
         },
         where: () => eq(wlExperienceLevels.status, '1'),
         orderBy: [asc(wlExperienceLevels.sortOrder), asc(wlExperienceLevels.experienceLabel)],

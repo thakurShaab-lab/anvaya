@@ -5,22 +5,18 @@ const wlProjectApplications = mysqlTable("wl_project_applications", {
 	applicationId: int("application_id", { unsigned: true }).autoincrement().notNull(),
 	projectId: int("project_id", { unsigned: true }).notNull().references(() => wlProjects.projectId, { onDelete: "cascade", onUpdate: "cascade" } ),
 	customerId: int("customer_id", { unsigned: true }).notNull().references(() => wlCustomers.customerId, { onDelete: "cascade", onUpdate: "cascade" } ),
-	// draft = Apply for Audition not submitted yet (hidden from the organization and from counts)
 	status: mysqlEnum(['draft','applied','under_review','shortlisted','selected','rejected']).default('applied').notNull(),
 	score: decimal({ precision: 3, scale: 1, unsigned: true }),
-	// Results: winner / runner up (selected applicants) and the judges' feedback
 	resultPosition: mysqlEnum("result_position", ['winner','runner_up']),
 	resultFeedback: text("result_feedback"),
 	applicationFee: decimal("application_fee", { precision: 10, scale: 2 }).default('0.00').notNull(),
-	// wl_site_settings.platform_fee at the time of submitting
 	platformFee: decimal("platform_fee", { precision: 10, scale: 2 }).default('0.00').notNull(),
 	gstPercent: decimal("gst_percent", { precision: 5, scale: 2 }).default('0.00').notNull(),
 	gstAmount: decimal("gst_amount", { precision: 10, scale: 2 }).default('0.00').notNull(),
 	totalAmount: decimal("total_amount", { precision: 10, scale: 2 }).default('0.00').notNull(),
 	paymentStatus: mysqlEnum("payment_status", ['free','pending','paid']).default('free').notNull(),
-	// Apply for Audition: Details step (saved on the application only) and the YouTube link of the Media step
 	fullName: varchar("full_name", { length: 100 }),
-	categoryId: int("category_id", { unsigned: true }),
+	categoryId: int("category_id", { unsigned: true }).references(() => wlTalentCategories.categoryId, { onDelete: "set null", onUpdate: "cascade" } ),
 	age: tinyint({ unsigned: true }),
 	location: varchar({ length: 150 }),
 	phone: varchar({ length: 20 }),

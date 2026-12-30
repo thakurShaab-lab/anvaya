@@ -7,6 +7,7 @@ const { wlTalentSkills } = require('../../schema/wl-talent-skills')
 const { wlProjects } = require('../../schema/wl-projects')
 const { wlProjectApplications } = require('../../schema/wl-project-applications')
 const { wlApplicationStatusHistory } = require('../../schema/wl-application-status-history')
+const { createNotifications } = require('../notification.model')
 
 const applicantName = sql`TRIM(CONCAT(${wlCustomers.firstName}, ' ', ${wlCustomers.lastName}))`
 const applicantAge = sql`TIMESTAMPDIFF(YEAR, ${wlCustomers.dateOfBirth}, CURDATE())`
@@ -146,15 +147,37 @@ const findApplication = async (applicationId, projectId) => {
     return application || null
 }
 
-// Also saves the change in the status history (dates on the talent's Application Status timeline)
+// Talent notification of a status change (none when moved back to applied)
+const STATUS_NOTIFICATIONS = {
+    shortlisted: ['You have been shortlisted', 'Check your application for the next round details.'],
+    rejected: ['Application update', 'Your application was not selected this time. Keep applying!'],
+}
+
+// Also saves the change in the status history (dates on the talent's Application Status timeline) and notifies the talent
 const updateApplicationStatus = async (applicationId, projectId, status) => db.transaction(async (tx) => {
     const [result] = await tx
         .update(wlProjectApplications)
         .set({ status, updatedAt: sql`NOW()` })
         .where(and(eq(wlProjectApplications.applicationId, applicationId), eq(wlProjectApplications.projectId, projectId)))
-    if (result.affectedRows > 0) {
-        await tx.insert(wlApplicationStatusHistory).values({ applicationId, status, createdAt: sql`NOW()` })
-    }
+    if (result.affectedRows === 0) return
+
+    await tx.insert(wlApplicationStatusHistory).values({ applicationId, status, createdAt: sql`NOW()` })
+    if (!STATUS_NOTIFICATIONS[status]) return
+    const [application] = await tx
+        .select({ customerId: wlProjectApplications.customerId, projectName: wlProjects.projectName })
+        .from(wlProjectApplications)
+        .innerJoin(wlProjects, eq(wlProjects.projectId, wlProjectApplications.projectId))
+        .where(eq(wlProjectApplications.applicationId, applicationId))
+        .limit(1)
+    const [title, message] = STATUS_NOTIFICATIONS[status]
+    await createNotifications([{
+        customerId: application.customerId,
+        type: 'application',
+        title,
+        message: `${application.projectName} · ${message}`,
+        referenceType: 'application',
+        referenceId: applicationId,
+    }], tx)
 })
 
 module.exports = {

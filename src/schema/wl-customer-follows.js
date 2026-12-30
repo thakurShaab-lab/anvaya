@@ -1,11 +1,10 @@
 const { mysqlTable, primaryKey, index, unique, int, datetime } = require("drizzle-orm/mysql-core");
 const { sql } = require("drizzle-orm");
 
-// follower_id follows following_id (both wl_customers)
 const wlCustomerFollows = mysqlTable("wl_customer_follows", {
 	followId: int("follow_id", { unsigned: true }).autoincrement().notNull(),
-	followerId: int("follower_id", { unsigned: true }).notNull(),
-	followingId: int("following_id", { unsigned: true }).notNull(),
+	followerId: int("follower_id", { unsigned: true }).notNull().references(() => wlCustomers.customerId, { onDelete: "cascade", onUpdate: "cascade" } ),
+	followingId: int("following_id", { unsigned: true }).notNull().references(() => wlCustomers.customerId, { onDelete: "cascade", onUpdate: "cascade" } ),
 	createdAt: datetime("created_at", { mode: 'string'}).default(sql`(CURRENT_TIMESTAMP)`).notNull(),
 },
 (table) => [

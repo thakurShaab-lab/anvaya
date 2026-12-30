@@ -23,6 +23,9 @@ const auth = [parseFormData, requireValidDevice, requireLogin]
 // Talent and organization after login (Authorization: Bearer <token>). Every request: app_id, device_id, customer_id.
 // Lists: limit (default 20, max 50) and cursor (the next_cursor of the previous page).
 
+// Feed: other talents' posts the customer may see (public, or followers_only when following the author); limit, cursor
+router.post('/post/feed', ...auth, engagement.getPostFeed)
+
 // Post likes: post_id
 router.post('/post/like', likeLimiter, ...auth, engagement.likePost)
 router.post('/post/unlike', likeLimiter, ...auth, engagement.unlikePost)

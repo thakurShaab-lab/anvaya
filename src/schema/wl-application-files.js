@@ -1,12 +1,10 @@
 const { mysqlTable, mysqlEnum, primaryKey, index, unique, int, smallint, varchar, datetime } = require("drizzle-orm/mysql-core");
 const { sql } = require("drizzle-orm");
 
-// Files of a project application (Apply for Audition): documents, audition photos, intro / performance video
 const wlApplicationFiles = mysqlTable("wl_application_files", {
 	applicationFileId: int("application_file_id", { unsigned: true }).autoincrement().notNull(),
-	applicationId: int("application_id", { unsigned: true }).notNull(),
+	applicationId: int("application_id", { unsigned: true }).notNull().references(() => wlProjectApplications.applicationId, { onDelete: "cascade", onUpdate: "cascade" } ),
 	fileType: mysqlEnum("file_type", ['document','audition_photo','intro_video','performance_video']).notNull(),
-	// Documents only: the project's document name this file is for
 	documentName: varchar("document_name", { length: 100 }),
 	fileName: varchar("file_name", { length: 255 }).notNull(),
 	originalName: varchar("original_name", { length: 255 }).default('').notNull(),

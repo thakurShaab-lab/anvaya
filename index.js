@@ -125,6 +125,7 @@ app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/postReport.route
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/postEngagement.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/myApplication.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/result.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/notification.routes'))
 
 
 // Unknown API path (instead of the HTML "Cannot POST" page)

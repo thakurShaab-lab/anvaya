@@ -1,4 +1,4 @@
-const { mysqlTable, mysqlEnum, primaryKey, unique, int, tinyint, smallint, varchar, text, date, time, datetime, json } = require("drizzle-orm/mysql-core");
+const { mysqlTable, mysqlEnum, primaryKey, unique, int, tinyint, smallint, varchar, text, date, datetime, time, json } = require("drizzle-orm/mysql-core");
 const { sql } = require("drizzle-orm");
 
 const wlProjectRounds = mysqlTable("wl_project_rounds", {
@@ -6,7 +6,6 @@ const wlProjectRounds = mysqlTable("wl_project_rounds", {
 	projectId: int("project_id", { unsigned: true }).notNull().references(() => wlProjects.projectId, { onDelete: "cascade", onUpdate: "cascade" } ),
 	roundNumber: tinyint("round_number", { unsigned: true }).notNull(),
 	roundName: varchar("round_name", { length: 100 }).notNull(),
-	// Audition Details: e.g. "Video review"
 	roundType: varchar("round_type", { length: 100 }),
 	mode: mysqlEnum(['online','in_person']).notNull(),
 	// you can use { mode: 'date' }, if you want to have Date as type for this column
@@ -19,7 +18,6 @@ const wlProjectRounds = mysqlTable("wl_project_rounds", {
 	slots: smallint({ unsigned: true }),
 	judges: tinyint({ unsigned: true }).default(1).notNull(),
 	instructions: text(),
-	// ["Original ID proof", "Audition pass (in app)"]
 	documentsToCarry: json("documents_to_carry"),
 	contactName: varchar("contact_name", { length: 100 }),
 	contactRole: varchar("contact_role", { length: 100 }),

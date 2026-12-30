@@ -1,10 +1,14 @@
 const { z } = require('zod')
 const logger = require('../../utils/logger')
-const { resolveImageUrl } = require('../../utils/mediaUrl')
+const env = require('../../config/env')
+const { resolveImageUrl, resolveMediaUrl } = require('../../utils/mediaUrl')
 const { fields, sendError, sendBadRequest, handleServerError } = require('../organization/project.controller')
 const { findPlanCustomer } = require('./plan.controller')
 const { cleanText } = require('./register.validation')
+const { PORTFOLIO_MEDIA_DIR } = require('./portfolioMedia.controller')
 const engagementModel = require('../../models/postEngagement.model')
+const postModel = require('../../models/talent/post.model')
+const profileModel = require('../../models/talent/profile.model')
 
 const { id, integer, withDefault, baseFields } = fields
 const optional = (schema) => z.preprocess((value) => (value === '' || value === null ? undefined : value), schema.optional())
@@ -25,6 +29,7 @@ const commentText = z.string({ error: 'Comment is required' })
     .transform(cleanText)
     .pipe(z.string().min(1, 'Comment is required').max(COMMENT_MAX, `Comment must be ${COMMENT_MAX} characters or less`))
 
+const feedSchema = z.strictObject({ ...baseFields, ...page })
 const postSchema = z.strictObject({ ...baseFields, post_id: id('Post ID') })
 const postPageSchema = z.strictObject({ ...baseFields, post_id: id('Post ID'), ...page })
 const commentSchema = z.strictObject({ ...baseFields, comment_id: id('Comment ID') })
@@ -412,7 +417,64 @@ const listCommentLikes = async (req, res) => {
     }
 }
 
+// ---------- Feed ----------
+
+// POST /post/feed: other talents' posts the logged-in talent / organization may see, newest first
+const getPostFeed = async (req, res) => {
+    const data = parse(feedSchema, req, res)
+    if (!data) return null
+    try {
+        if (!(await findPlanCustomer(req, res, data))) return null
+        const { items, hasMore, nextCursor } = pageOf(await postModel.listFeed(data.customer_id, data), data.limit, 'postId')
+
+        // "Carnatic Vocalist": the author's first specialization, else first skill (as on the talent profile)
+        const authorIds = [...new Set(items.map((post) => post.authorId))]
+        const skills = await Promise.all(authorIds.map((authorId) => profileModel.findSkills(authorId)))
+        const specialization = Object.fromEntries(authorIds.map((authorId, index) => [
+            authorId,
+            skills[index].specializations[0]?.name || skills[index].skills[0]?.name || null,
+        ]))
+
+        const posts = await Promise.all(items.map(async (post) => ({
+            post_id: post.postId,
+            author: {
+                customer_id: post.authorId,
+                name: [post.authorFirstName, post.authorLastName].filter(Boolean).join(' '),
+                profile_image: await resolveImageUrl(req, CUSTOMER_IMAGE_DIR, post.authorProfileImage),
+                specialization: specialization[post.authorId],
+                is_following: post.isFollowing,
+            },
+            description: post.description,
+            location: post.location,
+            visibility: post.visibility,
+            media: await Promise.all(post.media.map(async (item) => ({
+                id: item.id,
+                // 0 = image, 1 = video
+                media_type: Number(item.mediaType),
+                url: item.mediaType === '0'
+                    ? await resolveImageUrl(req, PORTFOLIO_MEDIA_DIR, item.fileName)
+                    : await resolveMediaUrl(req, PORTFOLIO_MEDIA_DIR, item.fileName, null, env.staticFileBaseUrl),
+            }))),
+            likes_count: post.likesCount,
+            comments_count: post.commentsCount,
+            is_liked: post.isLiked,
+            created_at: String(post.createdAt).slice(0, 19),
+            time_ago: timeAgo(post.ageSeconds),
+            share_url: `${env.shareBaseUrl}/post/${post.postId}`,
+        })))
+
+        return res.status(200).json({
+            success: true,
+            message: posts.length ? 'Posts fetched successfully' : 'No posts to show',
+            data: { posts, has_more: hasMore, next_cursor: nextCursor },
+        })
+    } catch (error) {
+        return handleServerError(res, error, 'Post feed')
+    }
+}
+
 module.exports = {
+    getPostFeed,
     likePost,
     unlikePost,
     listPostLikes,

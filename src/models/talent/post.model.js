@@ -1,4 +1,4 @@
-const { and, asc, eq, inArray, sql } = require('drizzle-orm')
+const { and, asc, desc, eq, inArray, lt, ne, sql } = require('drizzle-orm')
 const db = require('../../config/drizzle')
 const { wlCustomers } = require('../../schema/wl-customers')
 const { wlTalentCategories } = require('../../schema/wl-talent-categories')
@@ -85,4 +85,53 @@ const findPost = async (postId) => {
     return { ...post, media, categories }
 }
 
-module.exports = { findTalent, findActiveCategoryIds, createPost, findPost }
+// Home feed: other talents' active posts the viewer may see, newest first (cursor = the last post_id seen).
+// Instagram-like visibility: public = everyone; followers_only = only the author's followers; only_me = nobody else.
+const listFeed = async (viewerId, { cursor, limit }) => {
+    const viewerFollowsAuthor = sql`EXISTS (SELECT 1 FROM wl_customer_follows AS viewer_follow
+        WHERE viewer_follow.follower_id = ${viewerId} AND viewer_follow.following_id = wl_posts.customer_id)`
+    const posts = await db
+        .select({
+            postId: wlPosts.postId,
+            description: wlPosts.description,
+            location: wlPosts.location,
+            visibility: wlPosts.visibility,
+            createdAt: wlPosts.createdAt,
+            // Worked out by the database, so "5h" does not depend on the server time zone
+            ageSeconds: sql`TIMESTAMPDIFF(SECOND, ${wlPosts.createdAt}, NOW())`.mapWith(Number),
+            authorId: wlCustomers.customerId,
+            authorFirstName: wlCustomers.firstName,
+            authorLastName: wlCustomers.lastName,
+            authorProfileImage: wlCustomers.profileImage,
+            isFollowing: viewerFollowsAuthor.mapWith(Boolean),
+            likesCount: sql`(SELECT COUNT(*) FROM wl_post_likes AS post_like WHERE post_like.post_id = wl_posts.post_id)`.mapWith(Number),
+            commentsCount: sql`(SELECT COUNT(*) FROM wl_post_comments AS post_comment WHERE post_comment.post_id = wl_posts.post_id)`
+                .mapWith(Number),
+            isLiked: sql`EXISTS (SELECT 1 FROM wl_post_likes AS my_like
+                WHERE my_like.post_id = wl_posts.post_id AND my_like.customer_id = ${viewerId})`.mapWith(Boolean),
+        })
+        .from(wlPosts)
+        .innerJoin(wlCustomers, eq(wlCustomers.customerId, wlPosts.customerId))
+        .where(and(
+            eq(wlPosts.status, '1'),
+            eq(wlCustomers.customerType, '1'),
+            eq(wlCustomers.status, '1'),
+            ne(wlPosts.customerId, viewerId),
+            sql`(${wlPosts.visibility} = 'public' OR (${wlPosts.visibility} = 'followers_only' AND ${viewerFollowsAuthor}))`,
+            cursor ? lt(wlPosts.postId, cursor) : undefined,
+        ))
+        .orderBy(desc(wlPosts.postId))
+        // One extra row tells whether there is a next page
+        .limit(limit + 1)
+
+    const media = posts.length
+        ? await db
+            .select({ postId: wlPostMedia.postId, id: wlPostMedia.postMediaId, mediaType: wlPostMedia.mediaType, fileName: wlPostMedia.fileName })
+            .from(wlPostMedia)
+            .where(inArray(wlPostMedia.postId, posts.map((post) => post.postId)))
+            .orderBy(asc(wlPostMedia.postId), asc(wlPostMedia.sortOrder), asc(wlPostMedia.postMediaId))
+        : []
+    return posts.map((post) => ({ ...post, media: media.filter((item) => item.postId === post.postId) }))
+}
+
+module.exports = { findTalent, findActiveCategoryIds, createPost, findPost, listFeed }

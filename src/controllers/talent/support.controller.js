@@ -40,7 +40,6 @@ const getHelpSupport = async (req, res) => {
                 topics: SUPPORT_TOPICS,
                 faqs: faqs.map((faq) => ({
                     faq_id: faq.faqId,
-                    parent_id: faq.parentId,
                     question: faq.question,
                     answer: faq.answer,
                 })),

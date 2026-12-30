@@ -1,11 +1,9 @@
 const { mysqlTable, mysqlEnum, primaryKey, unique, int, tinyint, decimal, varchar, datetime } = require("drizzle-orm/mysql-core");
 const { sql } = require("drizzle-orm");
 
-// An applicant's audition round: scheduled, completed (score / remarks) or absent. Linked to wl_project_rounds by
-// round_number, because editing a project's rounds re-creates them. A round with no row is "Upcoming".
 const wlApplicationRounds = mysqlTable("wl_application_rounds", {
 	applicationRoundId: int("application_round_id", { unsigned: true }).autoincrement().notNull(),
-	applicationId: int("application_id", { unsigned: true }).notNull(),
+	applicationId: int("application_id", { unsigned: true }).notNull().references(() => wlProjectApplications.applicationId, { onDelete: "cascade", onUpdate: "cascade" } ),
 	roundNumber: tinyint("round_number", { unsigned: true }).notNull(),
 	status: mysqlEnum(['scheduled','completed','absent']).default('scheduled').notNull(),
 	score: decimal({ precision: 3, scale: 1, unsigned: true }),
