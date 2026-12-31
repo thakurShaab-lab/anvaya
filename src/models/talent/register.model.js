@@ -126,6 +126,7 @@ const findCustomerForOtp = async (customerId) => {
         .select({
             customerId: wlCustomers.customerId,
             customerType: wlCustomers.customerType,
+            status: wlCustomers.status,
             firstName: wlCustomers.firstName,
             lastName: wlCustomers.lastName,
             organizationName: wlCustomers.organizationName,

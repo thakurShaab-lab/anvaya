@@ -261,7 +261,7 @@ const register = async (req, res) => {
 
 const findUnverifiedCustomer = async (res, body) => {
     const customer = await registerModel.findCustomerForOtp(body.customer_id)
-    if (!customer) {
+    if (!customer || customer.status === '2') {
         sendError(res, 404, 'Account not found', 'customer_id')
         return null
     }

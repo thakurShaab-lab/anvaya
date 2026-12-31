@@ -12,6 +12,9 @@ const profileModel = require('../../models/talent/profile.model')
 const registerModel = require('../../models/talent/register.model')
 const planModel = require('../../models/plan.model')
 const notificationModel = require('../../models/notification.model')
+const logger = require('../../utils/logger')
+const { checkCustomer } = require('./notification.controller')
+const { disconnectCustomer } = require('../../config/socket')
 
 const { id, baseFields } = fields
 
@@ -39,9 +42,9 @@ const followSchema = talentSchema.extend({
 // Not available yet: no subscription table
 const IS_PREMIUM = false
 
-// Full years from "YYYY-MM-DD" to today in India; null without a date of birth
+// Full years from "YYYY-MM-DD" to today in India; 0 without a date of birth
 const ageFrom = (dateOfBirth) => {
-    if (!dateOfBirth) return null
+    if (!dateOfBirth) return 0
     const [year, month, day] = String(dateOfBirth).slice(0, 10).split('-').map(Number)
     const [nowYear, nowMonth, nowDay] = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10).split('-').map(Number)
     return nowYear - year - (nowMonth < month || (nowMonth === month && nowDay < day) ? 1 : 0)
@@ -384,4 +387,27 @@ const getProfileQr = async (req, res) => {
     }
 }
 
-module.exports = { getTalentProfile, setFollow, getProfileMenu, getProfileQr }
+// Delete Account (talent and organization): status '2' in wl_customers. The data stays in the database,
+// but the account can no longer log in or use any API (they all require status '1')
+const deleteAccountSchema = z.strictObject({ ...baseFields })
+
+const deleteAccount = async (req, res) => {
+    try {
+        const result = deleteAccountSchema.safeParse(req.body ?? {})
+        if (!result.success) return sendBadRequest(res, result.error)
+        if (!(await checkCustomer(req, res, result.data))) return undefined
+
+        const customerId = result.data.customer_id
+        if (!(await profileModel.deleteAccount(customerId))) {
+            return sendError(res, 409, 'This account is already deleted or inactive', 'customer_id')
+        }
+        disconnectCustomer(customerId)
+        logger.info('Customer deleted account', { customerId })
+
+        return res.status(200).json({ success: true, message: 'Your account has been deleted successfully', data: {} })
+    } catch (error) {
+        return handleServerError(res, error, 'Delete account')
+    }
+}
+
+module.exports = { getTalentProfile, setFollow, getProfileMenu, getProfileQr, deleteAccount }

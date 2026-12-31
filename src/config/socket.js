@@ -24,6 +24,11 @@ const emitToCustomer = (customerId, event, payload) => {
     if (io) io.to(`customer:${customerId}`).emit(event, payload)
 }
 
+// Closes every open socket of the customer (account deleted)
+const disconnectCustomer = (customerId) => {
+    if (io) io.in(`customer:${customerId}`).disconnectSockets(true)
+}
+
 // The "Online" / "Last seen ..." text comes from the messages controller (loaded here to avoid a require loop)
 const presencePayload = async (customerId) => {
     const { presence } = require('../controllers/talent/message.controller')
@@ -182,4 +187,4 @@ const initSocket = (server) => {
     return io
 }
 
-module.exports = { initSocket, emitToCustomer, isOnline, markConversationRead }
+module.exports = { initSocket, emitToCustomer, isOnline, markConversationRead, disconnectCustomer }

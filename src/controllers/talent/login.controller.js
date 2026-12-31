@@ -143,7 +143,7 @@ const minutesText = (seconds) => {
 }
 
 // A talent who registered with email / password stays inactive (status '0') until the mobile OTP is verified
-const awaitingOtp = (customer) => customer.customerType === '1' && customer.status !== '1'
+const awaitingOtp = (customer) => customer.customerType === '1' && customer.status === '0'
     && Boolean(customer.mobileNumber) && !customer.isMobileVerified
 
 // Organizations (customer type 2) register inactive and can log in once the admin has activated the account
@@ -160,6 +160,10 @@ const checkAccount = (res, customer, allowAwaitingOtp = false) => {
         return false
     }
     if (customer.status === '1' || (allowAwaitingOtp && awaitingOtp(customer))) return true
+    if (customer.status === '2') {
+        sendError(res, 403, 'This account has been deleted. Please contact support.')
+        return false
+    }
 
     const verificationStatus = customer.verificationStatus || 'pending'
     if (customer.customerType === '2' && ORGANIZATION_INACTIVE_MESSAGES[verificationStatus]) {

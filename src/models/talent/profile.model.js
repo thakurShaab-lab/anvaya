@@ -118,6 +118,21 @@ const unfollow = async (followerId, talentId) => {
     return result.affectedRows > 0
 }
 
+// Delete account: status '2' (the row is kept); pending OTPs are cleared. Returns false if the account was not active
+const deleteAccount = async (customerId) => {
+    const [result] = await db.update(wlCustomers)
+        .set({
+            status: '2',
+            mobileOtp: null,
+            mobileOtpExpiresAt: null,
+            passwordResetOtp: null,
+            passwordResetOtpExpiresAt: null,
+            updatedAt: sql`NOW()`,
+        })
+        .where(and(eq(wlCustomers.customerId, customerId), eq(wlCustomers.status, '1')))
+    return result.affectedRows === 1
+}
+
 module.exports = {
     findTalent,
     findSkills,
@@ -129,4 +144,5 @@ module.exports = {
     awardsCount,
     follow,
     unfollow,
+    deleteAccount,
 }
