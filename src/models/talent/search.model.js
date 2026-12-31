@@ -186,7 +186,69 @@ const listProjects = async (talentId, keyword, { limit, offset }) => projectQuer
     .limit(limit)
     .offset(offset)
 
+// ---------- Add location: organizations by name / city / state, and near the user's location ----------
+
+// Case-insensitive partial match (LOWER: also for columns with a case-sensitive collation)
+const lowerLike = (column, value) => sql`LOWER(${column}) LIKE ${like(value.toLowerCase())}`
+const sameText = (column, value) => sql`LOWER(TRIM(${column})) = ${value.trim().toLowerCase()}`
+
+// 1 = same city (and state when known), 2 = same state, 3 = same country, 4 = elsewhere
+const nearRank = (location) => {
+    const cityMatch = location.city
+        ? and(sameText(wlCustomers.city, location.city), location.state ? sameText(wlCustomers.state, location.state) : undefined)
+        : sql`FALSE`
+    const stateMatch = location.state ? sameText(wlCustomers.state, location.state) : sql`FALSE`
+    const countryMatch = location.country ? sameText(wlCustomers.country, location.country) : sql`FALSE`
+    return sql`CASE WHEN ${cityMatch} THEN 1 WHEN ${stateMatch} THEN 2 WHEN ${countryMatch} THEN 3 ELSE 4 END`
+}
+
+// search: organization name, city or state; location { city, state, country } from the device (any may be missing).
+// With a search: matches, nearest first. Without: only organizations in the same city / state / country, nearest first.
+const listOrganizationsByLocation = async ({ search, location }, { limit, offset }) => {
+    const hasLocation = Boolean(location.city || location.state || location.country)
+    const rank = hasLocation ? nearRank(location) : sql`4`
+    const where = and(
+        eq(wlCustomers.customerType, '2'),
+        eq(wlCustomers.status, '1'),
+        search
+            ? sql`(${lowerLike(wlCustomers.organizationName, search)} OR ${lowerLike(wlCustomers.city, search)} OR ${lowerLike(wlCustomers.state, search)})`
+            : sql`${rank} < 4`,
+    )
+    const openCount = sql`(SELECT COUNT(*) FROM wl_projects AS open_project
+        WHERE open_project.customer_id = wl_customers.customer_id AND open_project.status = 'published'
+        AND open_project.application_deadline > NOW())`
+
+    const [rows, [{ count }]] = await Promise.all([
+        db.select({
+            customerId: wlCustomers.customerId,
+            organizationName: wlCustomers.organizationName,
+            profileImage: wlCustomers.profileImage,
+            verificationStatus: wlCustomers.verificationStatus,
+            city: wlCustomers.city,
+            state: wlCustomers.state,
+            country: wlCustomers.country,
+            nearRank: sql`${rank}`.mapWith(Number),
+            openProjectsCount: sql`${openCount}`.mapWith(Number),
+        })
+            .from(wlCustomers)
+            .where(where)
+            .orderBy(
+                sql`${rank}`,
+                // Name starting with the search before a match elsewhere
+                search ? sql`LOWER(${wlCustomers.organizationName}) LIKE ${`${search.toLowerCase().replace(/[\\%_]/g, '\\$&')}%`} DESC` : sql`1`,
+                sql`${wlCustomers.verificationStatus} = 'verified' DESC`,
+                asc(wlCustomers.organizationName),
+                asc(wlCustomers.customerId),
+            )
+            .limit(limit)
+            .offset(offset),
+        db.select({ count: total }).from(wlCustomers).where(where),
+    ])
+    return { rows, total: count }
+}
+
 module.exports = {
+    listOrganizationsByLocation,
     listRecentSearches,
     saveSearch,
     deleteSearches,

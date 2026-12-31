@@ -60,26 +60,6 @@ const findCustomerByAppleId = async (appleId) => {
     return customer || null
 }
 
-const findCustomerByAppId = async (appId) => {
-    const [customer] = await db
-        .select({ customerId: wlCustomers.customerId })
-        .from(wlCustomers)
-        .where(eq(wlCustomers.appId, appId))
-        .limit(1)
-
-    return customer || null
-}
-
-const findCustomerByDeviceId = async (deviceId) => {
-    const [customer] = await db
-        .select({ customerId: wlCustomers.customerId })
-        .from(wlCustomers)
-        .where(eq(wlCustomers.deviceId, deviceId))
-        .limit(1)
-
-    return customer || null
-}
-
 // Saves the customer; for organizations also the address (address book), website (portfolio)
 // and uploaded documents (wl_customer_documents), all or nothing
 const createCustomer = async (customer) => db.transaction(async (tx) => {
@@ -429,7 +409,5 @@ module.exports = {
     findCustomerByMobile,
     findCustomerByGoogleId,
     findCustomerByAppleId,
-    findCustomerByAppId,
-    findCustomerByDeviceId,
     createCustomer,
 }

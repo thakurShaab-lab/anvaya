@@ -109,12 +109,6 @@ const handleServerError = (res, error) => {
         if (dbError.message.includes('uq_customer_email')) {
             return sendError(res, 409, 'An account with this email already exists', 'email')
         }
-        if (dbError.message.includes('uq_customer_app_id')) {
-            return sendError(res, 409, 'An account with this app ID already exists', 'app_id')
-        }
-        if (dbError.message.includes('uq_customer_device_id')) {
-            return sendError(res, 409, 'An account is already registered on this device', 'device_id')
-        }
         return sendError(res, 409, 'This account is already registered. Please log in.')
     }
 
@@ -141,12 +135,6 @@ const registerWithEmail = async (req, res, body, uploads) => {
 
         const existingMobile = await registerModel.findCustomerByMobile(mobileNumber)
         if (existingMobile) return sendError(res, 409, 'An account with this mobile number already exists', 'mobile_number')
-
-        const existingAppId = await registerModel.findCustomerByAppId(body.app_id)
-        if (existingAppId) return sendError(res, 409, 'An account with this app ID already exists', 'app_id')
-
-        const existingDevice = await registerModel.findCustomerByDeviceId(body.device_id)
-        if (existingDevice) return sendError(res, 409, 'An account is already registered on this device', 'device_id')
 
         const { firstName, lastName } = splitFullName(body.full_name)
         // OTP verification is only for talent; organizations are saved inactive without an OTP
@@ -214,12 +202,6 @@ const registerWithSocial = async (req, res, body, uploads) => {
 
         const existingEmail = await registerModel.findCustomerByEmail(socialUser.email)
         if (existingEmail) return sendError(res, 409, emailExistsMessage(existingEmail), 'email')
-
-        const existingAppId = await registerModel.findCustomerByAppId(body.app_id)
-        if (existingAppId) return sendError(res, 409, 'An account with this app ID already exists', 'app_id')
-
-        const existingDevice = await registerModel.findCustomerByDeviceId(body.device_id)
-        if (existingDevice) return sendError(res, 409, 'An account is already registered on this device', 'device_id')
 
         const fullName = body.full_name || cleanText(socialUser.name)
         if (!fullName) return sendError(res, 422, 'Full name is required.', 'full_name')

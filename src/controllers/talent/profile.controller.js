@@ -1,5 +1,6 @@
 const path = require('path')
 const { z } = require('zod')
+const QRCode = require('qrcode')
 const env = require('../../config/env')
 const { resolveMediaUrl, resolveImageUrl } = require('../../utils/mediaUrl')
 const { fields, sendError, sendBadRequest, handleServerError } = require('../organization/project.controller')
@@ -9,6 +10,8 @@ const applicationModel = require('../../models/talent/application.model')
 const portfolioModel = require('../../models/talent/portfolio.model')
 const profileModel = require('../../models/talent/profile.model')
 const registerModel = require('../../models/talent/register.model')
+const planModel = require('../../models/plan.model')
+const notificationModel = require('../../models/notification.model')
 
 const { id, baseFields } = fields
 
@@ -241,4 +244,144 @@ const setFollow = async (req, res) => {
     }
 }
 
-module.exports = { getTalentProfile, setFollow }
+// ---------- My Profile menu and QR card ----------
+
+const ownSchema = z.strictObject({ ...baseFields })
+
+// Profile QR image: PNG, brand colour on white, made on each request
+const QR_OPTIONS = { type: 'image/png', width: 512, margin: 2, errorCorrectionLevel: 'M', color: { dark: '#3D0C2E', light: '#FFFFFF' } }
+
+// Profile completion checklist (weights total 100); the first item not done is the hint shown on the card
+const COMPLETION_ITEMS = [
+    { key: 'profile_photo', label: 'Add a profile photo', weight: 10, done: (p) => Boolean(p.profile.profileImage) },
+    { key: 'bio', label: 'Write a short bio', weight: 10, done: (p) => Boolean(String(p.profile.biography || '').trim()) },
+    { key: 'basic_details', label: 'Add your date of birth and location', weight: 10, done: (p) => Boolean(p.profile.dateOfBirth && p.profile.address?.city && p.profile.address?.state) },
+    { key: 'talent_category', label: 'Choose your talent category', weight: 10, done: (p) => p.profile.talentCategories.length > 0 },
+    { key: 'skills_experience', label: 'Add your skills, experience and languages', weight: 15, done: (p) => p.profile.talentSkills.length > 0 && Boolean(p.profile.experienceLevel) && p.profile.languages.length > 0 },
+    { key: 'portfolio', label: 'Add a photo or video to your portfolio', weight: 15, done: (p) => p.portfolioCount > 0 },
+    { key: 'social_links', label: 'Add a social link', weight: 10, done: (p) => p.socialLinksCount > 0 },
+    { key: 'achievement', label: 'Add an achievement', weight: 5, done: (p) => p.achievementsCount > 0 },
+    { key: 'certificate', label: 'Add a certificate', weight: 15, done: (p) => p.certificatesCount > 0 },
+]
+
+// The logged-in talent's profile header data (shared by the menu and the QR card);
+// city: the customer record's, else the profile address city saved by POST /profile
+const loadOwnHeader = async (req, customerId, addressCity = null) => {
+    const talent = await profileModel.findTalent(customerId)
+    if (!talent) return null
+    const [{ skills, specializations }, profileImage] = await Promise.all([
+        profileModel.findSkills(customerId),
+        resolveImageUrl(req, IMAGE_DIRS.customer, talent.profileImage),
+    ])
+    const name = [talent.firstName, talent.lastName].filter(Boolean).join(' ')
+    const title = specializations[0]?.name || skills[0]?.name || null
+    const city = talent.city || addressCity || null
+    return {
+        talent,
+        header: {
+            customer_id: customerId,
+            name,
+            profile_image: profileImage,
+            is_verified: talent.verificationStatus === 'verified',
+            // "Hindustani Vocalist · Jaipur"
+            title,
+            city,
+            subtitle: [title, city].filter(Boolean).join(' · '),
+        },
+    }
+}
+
+// POST /profile/menu: My Profile screen (header, plan badge, profile completion, menu counts) for the logged-in talent
+const getProfileMenu = async (req, res) => {
+    try {
+        const data = await checkRequest(req, res, ownSchema)
+        if (!data) return null
+
+        const [profile, media, achievements, portfolio, purchase, unread] = await Promise.all([
+            registerModel.findProfile(data.customer_id),
+            portfolioModel.findPortfolioMedia(data.customer_id),
+            portfolioModel.findAchievements(data.customer_id),
+            portfolioModel.findPortfolio(data.customer_id),
+            planModel.findCurrentPurchase(data.customer_id),
+            notificationModel.countUnread(data.customer_id),
+        ])
+        const own = await loadOwnHeader(req, data.customer_id, profile.address?.city)
+        if (!own) return sendError(res, 404, 'Account not found', 'customer_id')
+        const portfolioCount = media.filter((item) => item.image || item.video).length
+        const certificatesCount = media.filter((item) => item.document).length
+        const socialLinksCount = portfolio
+            ? [portfolio.instagramLink, portfolio.youtubeLink, portfolio.facebookLink, portfolio.spotifyLink, portfolio.websiteLink].filter(Boolean).length
+            : 0
+        const facts = { profile, portfolioCount, certificatesCount, socialLinksCount, achievementsCount: achievements.length }
+
+        const items = COMPLETION_ITEMS.map((item) => ({ key: item.key, label: item.label, weight: item.weight, is_done: item.done(facts) }))
+        const percent = items.filter((item) => item.is_done).reduce((sum, item) => sum + item.weight, 0)
+        const next = items.find((item) => !item.is_done)
+        // A current (not expired) plan purchase = premium (the free plan is never purchased)
+        const isPremium = Boolean(purchase)
+        const planName = purchase?.planName || 'Free'
+        const unreadNotifications = Object.values(unread).reduce((sum, count) => sum + count, 0)
+
+        return res.status(200).json({
+            success: true,
+            message: 'Profile fetched successfully',
+            data: {
+                profile: { ...own.header, is_premium: isPremium, plan_name: planName },
+                completion: {
+                    percent,
+                    title: `${percent}% Profile Complete`,
+                    // "Add a certificate to reach 100%"; empty when complete
+                    hint: next ? `${next.label} to reach ${Math.min(100, percent + next.weight)}%` : 'Your profile is complete',
+                    next_step: next?.key ?? null,
+                    items,
+                },
+                // Menu rows: count / value shown on the right ("17", "2", "Premium")
+                menu: {
+                    portfolio_count: portfolioCount,
+                    achievements_count: achievements.length,
+                    certifications_count: certificatesCount,
+                    social_links_count: socialLinksCount,
+                    subscription_label: planName,
+                    unread_notifications_count: unreadNotifications,
+                },
+            },
+        })
+    } catch (error) {
+        return handleServerError(res, error, 'Profile menu')
+    }
+}
+
+// POST /profile/qr: the QR card; qr_code = PNG image (data URL) of share_url, made at run time
+const getProfileQr = async (req, res) => {
+    try {
+        const data = await checkRequest(req, res, ownSchema)
+        if (!data) return null
+
+        const own = await loadOwnHeader(req, data.customer_id)
+        if (!own) return sendError(res, 404, 'Account not found', 'customer_id')
+
+        const url = shareUrl(data.customer_id)
+        const qrCode = await QRCode.toDataURL(url, QR_OPTIONS)
+        return res.status(200).json({
+            success: true,
+            message: 'Profile QR fetched successfully',
+            data: {
+                customer_id: data.customer_id,
+                name: own.header.name,
+                profile_image: own.header.profile_image,
+                is_verified: own.header.is_verified,
+                share_url: url,
+                // Shown under the name, without https://
+                display_url: url.replace(/^https?:\/\//, ''),
+                // <img src="..."> / Image.memory(base64Decode(...)): scanning it opens share_url
+                qr_code: qrCode,
+                qr_value: url,
+                share_text: `Check out ${own.header.name}'s profile on ANVAYA: ${url}`,
+            },
+        })
+    } catch (error) {
+        return handleServerError(res, error, 'Profile QR')
+    }
+}
+
+module.exports = { getTalentProfile, setFollow, getProfileMenu, getProfileQr }

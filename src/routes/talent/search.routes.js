@@ -18,4 +18,8 @@ router.post('/search', ...auth, searchController.search)
 router.post('/search/recent/delete', ...auth, searchController.deleteRecentSearch)
 router.post('/search/recent/clear', ...auth, searchController.clearRecentSearches)
 
+// Add location screen (talent and organization): search (organization name, city or state) and / or the device's
+// current location city, state, country (from the phone's geocoder); page, limit
+router.post('/organization/location-search', ...auth, searchController.searchOrganizationsByLocation)
+
 module.exports = router

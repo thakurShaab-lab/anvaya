@@ -2,7 +2,7 @@ const express = require('express')
 const { parseFormData } = require('../../middleware/formData')
 const { requireValidDevice } = require('../../middleware/validateDevice')
 const { requireLogin } = require('../../middleware/auth')
-const { getTalentProfile, setFollow } = require('../../controllers/talent/profile.controller')
+const { getTalentProfile, setFollow, getProfileMenu, getProfileQr } = require('../../controllers/talent/profile.controller')
 
 const router = express.Router()
 
@@ -11,5 +11,10 @@ const router = express.Router()
 router.post('/talent/profile', parseFormData, requireValidDevice, requireLogin, getTalentProfile)
 // Follow / unfollow: same fields + is_following (1 = follow, 0 = unfollow)
 router.post('/talent/follow', parseFormData, requireValidDevice, requireLogin, setFollow)
+
+// My Profile screen (logged-in talent): header, plan badge, profile completion, menu counts. FormData: app_id, device_id, customer_id
+router.post('/profile/menu', parseFormData, requireValidDevice, requireLogin, getProfileMenu)
+// Profile QR card: share link for the QR code / Share Profile. FormData: app_id, device_id, customer_id
+router.post('/profile/qr', parseFormData, requireValidDevice, requireLogin, getProfileQr)
 
 module.exports = router
