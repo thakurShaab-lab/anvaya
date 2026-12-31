@@ -67,7 +67,13 @@ const listMyApplications = async (customerId, tab, { limit, offset }) => {
 // One submitted application of the talent with the project's rounds, the talent's round results and the
 // latest date of each status (null when not found)
 const findMyApplication = async (applicationId, customerId) => {
-    const [application] = await baseQuery(applicationColumns)
+    const [application] = await baseQuery({
+        ...applicationColumns,
+        // Rejected: the organization's reason (table name written out inside the subquery) and note
+        rejectReason: sql`(SELECT reject_reason.reason_name FROM wl_reject_reasons AS reject_reason
+            WHERE reject_reason.reason_id = wl_project_applications.reject_reason_id)`,
+        rejectNote: wlProjectApplications.rejectNote,
+    })
         .where(and(eq(wlProjectApplications.applicationId, applicationId), submittedBy(customerId)))
         .limit(1)
     if (!application) return null

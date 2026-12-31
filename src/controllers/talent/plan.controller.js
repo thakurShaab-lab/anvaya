@@ -187,7 +187,7 @@ const loadPlans = async (customer, customerId) => {
                 starts_at: purchase?.startsAt ?? null,
                 expires_at: purchase?.expiresAt ?? null,
             }
-            : null,
+            : {},
         billing_periods: billingPeriods,
         features,
         valueOf,
@@ -237,7 +237,7 @@ const comparePlans = async (req, res) => {
             message: plans.length ? 'Plan comparison fetched successfully' : 'No plans are available right now',
             data: {
                 current_plan,
-                billing_period: period ? { key: period.key, label: period.label, save_percent: period.save_percent } : null,
+                billing_period: period ? { key: period.key, label: period.label, save_percent: period.save_percent } : {},
                 billing_periods: billing_periods.map((item) => ({ key: item.key, label: item.label, save_percent: item.save_percent })),
                 plans: plans.map(({ features: _features, ...plan }) => plan),
                 features: features.map((feature) => ({

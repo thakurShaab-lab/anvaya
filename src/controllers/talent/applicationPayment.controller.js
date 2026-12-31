@@ -65,7 +65,7 @@ const receiptData = (payment) => (payment
         upi_id: payment.upiId,
         paid_at: payment.paidAt,
     }
-    : null)
+    : {})
 
 // The amounts saved on a paid application
 const savedFees = (application) => ({

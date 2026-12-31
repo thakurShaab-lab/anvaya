@@ -122,7 +122,7 @@ const attachmentData = async (req, message) => (message.attachmentFile
         size: message.attachmentSize,
         size_text: `${message.attachmentType === 'pdf' ? 'PDF' : 'Image'} · ${sizeText(message.attachmentSize)}`,
     }
-    : null)
+    : {})
 
 // otherLastReadId: the other side's last read message (my messages up to it are "seen")
 const messageData = async (req, message, { customerId, otherLastReadId, now }) => ({
@@ -288,7 +288,7 @@ const getThread = async (req, res) => {
             data: {
                 conversation_id: conversation.conversationId,
                 // null when the other account is no longer active (sending is then refused)
-                other: other ? await personData(req, other, now) : null,
+                other: other ? await personData(req, other, now) : {},
                 can_reply: Boolean(other),
                 // Oldest first; show date_label where it changes
                 messages: await Promise.all(messages.map((message) => messageData(req, message, context))),
@@ -347,14 +347,14 @@ const sendMessage = async (req, res) => {
         if (receiver) {
             emitToCustomer(conversation.otherId, 'message:new', {
                 conversation_id: conversation.conversationId,
-                other: sender ? await personData(req, sender, now) : null,
+                other: sender ? await personData(req, sender, now) : {},
                 message: forReceiver,
                 last_message: { message_id: message.messageId, is_mine: false, text: previewText(message), time_text: listTimeText(message.createdAt, now) },
             })
         }
         emitToCustomer(data.customer_id, 'message:new', {
             conversation_id: conversation.conversationId,
-            other: receiver ? await personData(req, receiver, now) : null,
+            other: receiver ? await personData(req, receiver, now) : {},
             message: forSender,
             last_message: { message_id: message.messageId, is_mine: true, text: previewText(message), time_text: listTimeText(message.createdAt, now) },
         })

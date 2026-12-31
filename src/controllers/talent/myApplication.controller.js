@@ -248,6 +248,10 @@ const getApplicationStatus = async (req, res) => {
                 total_steps: TOTAL_STEPS,
                 done_steps: doneSteps,
                 badge_text: `${STATUS_LABELS[shownStatus]} · Step ${currentStep} of ${TOTAL_STEPS}`,
+                // Rejected: the reason the organization shared, and its note ({} otherwise)
+                rejection: application.status === 'rejected' && (application.rejectReason || application.rejectNote)
+                    ? { reason: application.rejectReason ?? null, note: application.rejectNote ?? null }
+                    : {},
                 timeline: steps,
             },
         })
@@ -361,7 +365,7 @@ const getAuditionDetails = async (req, res) => {
                 documents_to_carry: documentsList(round.documentsToCarry),
                 contact: round.contactName || round.contactPhone
                     ? { name: round.contactName, role: round.contactRole, phone: round.contactPhone, text: contactText || null }
-                    : null,
+                    : {},
                 calendar: {
                     title: `${application.projectName} – ${roundTitle(round)}`,
                     start: localText(start),

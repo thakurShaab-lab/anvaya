@@ -177,7 +177,7 @@ const getTalentProfile = async (req, res) => {
                 },
                 certificates: { count: certificateItems.length, items: certificateItems },
                 // The talent's saved profile values: date of birth / age, location, and selections [{ id, name }]
-                // (skills also have category_id); experience_level { id, name } or null
+                // (skills also have category_id); experience_level { id, name } or {}
                 selected: {
                     date_of_birth: saved.dateOfBirth || null,
                     age: ageFrom(saved.dateOfBirth),
@@ -193,7 +193,7 @@ const getTalentProfile = async (req, res) => {
                     talent_category: saved.talentCategories,
                     talent_skills: saved.talentSkills,
                     languages: saved.languages,
-                    experience_level: saved.experienceLevel,
+                    experience_level: saved.experienceLevel ?? {},
                     specializations: saved.specializations,
                 },
             },

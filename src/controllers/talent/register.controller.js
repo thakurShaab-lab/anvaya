@@ -527,7 +527,7 @@ const saveTalentProfile = async (req, res) => {
                 address: saved.address,
                 talent_category: saved.talentCategories,
                 talent_skills: saved.talentSkills,
-                experience_level: saved.experienceLevel,
+                experience_level: saved.experienceLevel ?? {},
                 languages: saved.languages,
                 specializations: saved.specializations,
                 ...progressData(progress),

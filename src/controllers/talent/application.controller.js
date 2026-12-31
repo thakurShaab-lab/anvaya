@@ -310,7 +310,7 @@ const buildApplication = async (req, { talent, project, application }) => {
                     file_size: file.fileSize,
                     url: await fileUrl(req, file.fileName),
                 }
-                : null,
+                : {},
         }
     }))
 
@@ -324,7 +324,7 @@ const buildApplication = async (req, { talent, project, application }) => {
                 duration_seconds: file.durationSeconds,
                 url: await fileUrl(req, file.fileName),
             }
-            : null
+            : {}
     }
     const photos = await Promise.all(files.filter((item) => item.fileType === 'audition_photo').map(async (file) => ({
         application_file_id: file.applicationFileId,
@@ -338,7 +338,7 @@ const buildApplication = async (req, { talent, project, application }) => {
     const steps = {
         details: Boolean(application?.fullName),
         documents: documents.every((document) => !document.is_required || document.status === 'uploaded'),
-        media: photos.length > 0 && Boolean(introVideo) && Boolean(performanceVideo),
+        media: photos.length > 0 && Boolean(introVideo.application_file_id) && Boolean(performanceVideo.application_file_id),
     }
     // Before submitting: the fee the talent will pay now; after: the fee saved on the application
     const fees = isDraft || !application
@@ -581,8 +581,8 @@ const applyToProject = async (req, res) => {
         if (!form.steps.details) return sendError(res, 400, 'Please complete the details step first', 'project_id')
         if (missingDocument) return sendError(res, 400, `Please upload ${missingDocument.document_name}`, 'document')
         if (!form.media.audition_photos.count) return sendError(res, 400, 'Please add at least one audition photo', 'audition_photos')
-        if (!form.media.intro_video.file) return sendError(res, 400, 'Please upload your introduction video', 'intro_video')
-        if (!form.media.performance_video.file) return sendError(res, 400, 'Please upload your performance video', 'performance_video')
+        if (!form.media.intro_video.file.application_file_id) return sendError(res, 400, 'Please upload your introduction video', 'intro_video')
+        if (!form.media.performance_video.file.application_file_id) return sendError(res, 400, 'Please upload your performance video', 'performance_video')
 
         // The fee and GST at the time of submitting; paid projects wait for the payment
         const fees = await calculateFees(context.project)

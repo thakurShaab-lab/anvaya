@@ -48,6 +48,7 @@ module.exports = {
   ...require("./wl-projects"),
   ...require("./wl-registration-fees"),
   ...require("./wl-registration-payments"),
+  ...require("./wl-reject-reasons"),
   ...require("./wl-report-reasons"),
   ...require("./wl-saved-projects"),
   ...require("./wl-search-history"),

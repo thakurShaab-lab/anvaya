@@ -7,6 +7,8 @@ const { wlTalentSkills } = require('../../schema/wl-talent-skills')
 const { wlProjects } = require('../../schema/wl-projects')
 const { wlProjectApplications } = require('../../schema/wl-project-applications')
 const { wlApplicationStatusHistory } = require('../../schema/wl-application-status-history')
+const { wlRejectReasons } = require('../../schema/wl-reject-reasons')
+const { wlProjectRounds } = require('../../schema/wl-project-rounds')
 const { createNotifications } = require('../notification.model')
 
 const applicantName = sql`TRIM(CONCAT(${wlCustomers.firstName}, ' ', ${wlCustomers.lastName}))`
@@ -33,10 +35,18 @@ const findProject = async (projectId, customerId) => {
 // Applications the organization sees: submitted (not a draft) and free or paid (not waiting for the fee payment)
 const submittedApplication = sql`(${wlProjectApplications.status} <> 'draft' AND ${wlProjectApplications.paymentStatus} <> 'pending')`
 
-// filters: search, categoryId, skillId, minAge, maxAge, state, city, status
-const filterConditions = (projectId, filters) => [
-    eq(wlProjectApplications.projectId, projectId),
+// Which applications: one project ({ projectId }) or every project of the organization ({ organizationId },
+// optionally narrowed to one projectId)
+const scopeConditions = ({ projectId, organizationId }) => [
+    projectId ? eq(wlProjectApplications.projectId, projectId) : undefined,
+    organizationId ? eq(wlProjects.customerId, organizationId) : undefined,
     submittedApplication,
+]
+
+// filters: search, categoryId, skillId, minAge, maxAge, state, city, status (the applicant) and
+// projectType, auditionMonth { from, to }, deadlineDays, freeOnly (the project)
+const filterConditions = (scope, filters) => [
+    ...scopeConditions(scope),
     filters.status ? eq(wlProjectApplications.status, filters.status) : undefined,
     filters.search ? sql`${applicantName} LIKE ${`%${filters.search.replace(/[\\%_]/g, '\\$&')}%`}` : undefined,
     filters.categoryId ? sql`FIND_IN_SET(${filters.categoryId}, ${wlPortfolio.skillCatId})` : undefined,
@@ -45,6 +55,16 @@ const filterConditions = (projectId, filters) => [
     filters.maxAge ? sql`${applicantAge} <= ${filters.maxAge}` : undefined,
     filters.state ? eq(wlCustomers.state, filters.state) : undefined,
     filters.city ? eq(wlCustomers.city, filters.city) : undefined,
+    filters.projectType ? eq(wlProjects.locationType, filters.projectType) : undefined,
+    filters.auditionMonth
+        ? sql`EXISTS (SELECT 1 FROM wl_project_rounds AS month_round WHERE month_round.project_id = wl_projects.project_id
+            AND month_round.round_date >= ${filters.auditionMonth.from} AND month_round.round_date < ${filters.auditionMonth.to})`
+        : undefined,
+    // Application deadline in the next N days
+    filters.deadlineDays
+        ? sql`${wlProjects.applicationDeadline} >= NOW() AND ${wlProjects.applicationDeadline} <= NOW() + INTERVAL ${filters.deadlineDays} DAY`
+        : undefined,
+    filters.freeOnly ? sql`COALESCE(${wlProjects.isPaid}, '0') = '0'` : undefined,
 ]
 
 const SORT_ORDER = {
@@ -57,15 +77,19 @@ const applicantsQuery = (fields) => db
     .select(fields)
     .from(wlProjectApplications)
     .innerJoin(wlCustomers, eq(wlCustomers.customerId, wlProjectApplications.customerId))
+    .innerJoin(wlProjects, eq(wlProjects.projectId, wlProjectApplications.projectId))
     .leftJoin(wlPortfolio, and(eq(wlPortfolio.customerId, wlCustomers.customerId), latestPortfolio))
     .leftJoin(wlExperienceLevels, sql`${wlExperienceLevels.experienceId} = ${wlPortfolio.experience}`)
 
 // One page of applicants matching the filters, plus how many match
-const listApplicants = async (projectId, filters, { sort, limit, offset }) => {
-    const where = and(...filterConditions(projectId, filters))
+// scope: a project id (one project's Applicants screen) or { organizationId, projectId } (all the organization's projects)
+const listApplicants = async (scope, filters, { sort, limit, offset }) => {
+    const where = and(...filterConditions(typeof scope === 'object' ? scope : { projectId: scope }, filters))
     const [rows, [{ total }]] = await Promise.all([
         applicantsQuery({
             applicationId: wlProjectApplications.applicationId,
+            projectId: wlProjects.projectId,
+            projectName: wlProjects.projectName,
             customerId: wlCustomers.customerId,
             firstName: wlCustomers.firstName,
             lastName: wlCustomers.lastName,
@@ -91,8 +115,8 @@ const listApplicants = async (projectId, filters, { sort, limit, offset }) => {
     return { rows, total }
 }
 
-// Applicants of the project by status (header "Applicants · 318" and the Status filter)
-const countByStatus = async (projectId) => {
+// Applicants by status (header "Applicants · 318" and the Status filter); scope: a project id or { organizationId, projectId }
+const countByStatus = async (scope) => {
     const [counts] = await db
         .select({
             total: sql`COUNT(*)`.mapWith(Number),
@@ -101,20 +125,21 @@ const countByStatus = async (projectId) => {
             rejected: sql`COALESCE(SUM(${wlProjectApplications.status} = 'rejected'), 0)`.mapWith(Number),
         })
         .from(wlProjectApplications)
-        .where(and(eq(wlProjectApplications.projectId, projectId), submittedApplication))
+        .innerJoin(wlProjects, eq(wlProjects.projectId, wlProjectApplications.projectId))
+        .where(and(...scopeConditions(typeof scope === 'object' ? scope : { projectId: scope })))
 
     return counts
 }
 
-// States the applicants are from (options for the Location filter)
-const findApplicantStates = async (projectId) => {
+// States the applicants are from (options for the Location filter); scope: a project id or { organizationId }
+const findApplicantStates = async (scope) => {
     const rows = await db
         .selectDistinct({ state: wlCustomers.state })
         .from(wlProjectApplications)
         .innerJoin(wlCustomers, eq(wlCustomers.customerId, wlProjectApplications.customerId))
+        .innerJoin(wlProjects, eq(wlProjects.projectId, wlProjectApplications.projectId))
         .where(and(
-            eq(wlProjectApplications.projectId, projectId),
-            submittedApplication,
+            ...scopeConditions(typeof scope === 'object' ? scope : { projectId: scope }),
             sql`${wlCustomers.state} IS NOT NULL AND ${wlCustomers.state} <> ''`,
         ))
         .orderBy(asc(wlCustomers.state))
@@ -147,17 +172,85 @@ const findApplication = async (applicationId, projectId) => {
     return application || null
 }
 
+// All applicants screen: the organization's projects that have applicants (options for the Project filter)
+const listOrganizationProjects = (organizationId) => db
+    .selectDistinct({ projectId: wlProjects.projectId, projectName: wlProjects.projectName })
+    .from(wlProjects)
+    .innerJoin(wlProjectApplications, eq(wlProjectApplications.projectId, wlProjects.projectId))
+    .where(and(eq(wlProjects.customerId, organizationId), submittedApplication))
+    .orderBy(asc(wlProjects.projectName))
+
+// Months ("2026-11") with an audition round in the organization's projects (options for the Audition Date filter)
+const findAuditionMonths = async (organizationId) => {
+    const rows = await db
+        .selectDistinct({ month: sql`DATE_FORMAT(${wlProjectRounds.roundDate}, '%Y-%m')`.mapWith(String) })
+        .from(wlProjectRounds)
+        .innerJoin(wlProjects, eq(wlProjects.projectId, wlProjectRounds.projectId))
+        .where(and(eq(wlProjects.customerId, organizationId), sql`${wlProjectRounds.roundDate} IS NOT NULL`))
+        .orderBy(sql`1`)
+    return rows.map((row) => row.month)
+}
+
+// Reject screen: active reasons in screen order
+const listRejectReasons = () => db
+    .select({ reasonId: wlRejectReasons.reasonId, reasonName: wlRejectReasons.reasonName })
+    .from(wlRejectReasons)
+    .where(eq(wlRejectReasons.status, '1'))
+    .orderBy(asc(wlRejectReasons.sortOrder), asc(wlRejectReasons.reasonId))
+
+// One active reason, or null
+const findRejectReason = async (reasonId) => {
+    const [reason] = await db
+        .select({ reasonId: wlRejectReasons.reasonId, reasonName: wlRejectReasons.reasonName })
+        .from(wlRejectReasons)
+        .where(and(eq(wlRejectReasons.reasonId, reasonId), eq(wlRejectReasons.status, '1')))
+        .limit(1)
+    return reason || null
+}
+
+// Reject screen header: the applicant, the project and the applicant's latest round (null when none yet)
+const findRejectApplicant = async (applicationId, projectId) => {
+    const [applicant] = await db
+        .select({
+            applicationId: wlProjectApplications.applicationId,
+            status: wlProjectApplications.status,
+            name: applicantName,
+            profileImage: wlCustomers.profileImage,
+            projectName: wlProjects.projectName,
+            // (table name written out: Drizzle leaves columns unqualified inside subqueries)
+            roundNumber: sql`(SELECT MAX(application_round.round_number) FROM wl_application_rounds AS application_round
+                WHERE application_round.application_id = wl_project_applications.application_id)`.mapWith((value) => (value === null ? null : Number(value))),
+        })
+        .from(wlProjectApplications)
+        .innerJoin(wlCustomers, eq(wlCustomers.customerId, wlProjectApplications.customerId))
+        .innerJoin(wlProjects, eq(wlProjects.projectId, wlProjectApplications.projectId))
+        .where(and(
+            eq(wlProjectApplications.applicationId, applicationId),
+            eq(wlProjectApplications.projectId, projectId),
+            submittedApplication,
+        ))
+        .limit(1)
+    return applicant || null
+}
+
 // Talent notification of a status change (none when moved back to applied)
 const STATUS_NOTIFICATIONS = {
     shortlisted: ['You have been shortlisted', 'Check your application for the next round details.'],
     rejected: ['Application update', 'Your application was not selected this time. Keep applying!'],
 }
 
-// Also saves the change in the status history (dates on the talent's Application Status timeline) and notifies the talent
-const updateApplicationStatus = async (applicationId, projectId, status) => db.transaction(async (tx) => {
+// Also saves the change in the status history (dates on the talent's Application Status timeline) and notifies the talent.
+// rejection { reasonId, reasonName, note }: saved on a rejected application (and told to the talent); other statuses clear it
+const updateApplicationStatus = async (applicationId, projectId, status, rejection = null) => db.transaction(async (tx) => {
+    const isRejected = status === 'rejected'
     const [result] = await tx
         .update(wlProjectApplications)
-        .set({ status, updatedAt: sql`NOW()` })
+        .set({
+            status,
+            rejectReasonId: isRejected ? rejection?.reasonId ?? null : null,
+            rejectNote: isRejected ? rejection?.note ?? null : null,
+            updatedAt: sql`NOW()`,
+        })
         .where(and(eq(wlProjectApplications.applicationId, applicationId), eq(wlProjectApplications.projectId, projectId)))
     if (result.affectedRows === 0) return
 
@@ -169,7 +262,8 @@ const updateApplicationStatus = async (applicationId, projectId, status) => db.t
         .innerJoin(wlProjects, eq(wlProjects.projectId, wlProjectApplications.projectId))
         .where(eq(wlProjectApplications.applicationId, applicationId))
         .limit(1)
-    const [title, message] = STATUS_NOTIFICATIONS[status]
+    const [title, defaultMessage] = STATUS_NOTIFICATIONS[status]
+    const message = isRejected && rejection?.reasonName ? `Your application was not selected. Reason: ${rejection.reasonName}` : defaultMessage
     await createNotifications([{
         customerId: application.customerId,
         type: 'application',
@@ -188,4 +282,9 @@ module.exports = {
     findSkillNames,
     findApplication,
     updateApplicationStatus,
+    listOrganizationProjects,
+    findAuditionMonths,
+    listRejectReasons,
+    findRejectReason,
+    findRejectApplicant,
 }

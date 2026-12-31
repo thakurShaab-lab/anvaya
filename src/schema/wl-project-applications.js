@@ -9,6 +9,8 @@ const wlProjectApplications = mysqlTable("wl_project_applications", {
 	score: decimal({ precision: 3, scale: 1, unsigned: true }),
 	resultPosition: mysqlEnum("result_position", ['winner','runner_up']),
 	resultFeedback: text("result_feedback"),
+	rejectReasonId: int("reject_reason_id", { unsigned: true }),
+	rejectNote: varchar("reject_note", { length: 500 }),
 	applicationFee: decimal("application_fee", { precision: 10, scale: 2 }).default('0.00').notNull(),
 	platformFee: decimal("platform_fee", { precision: 10, scale: 2 }).default('0.00').notNull(),
 	gstPercent: decimal("gst_percent", { precision: 5, scale: 2 }).default('0.00').notNull(),

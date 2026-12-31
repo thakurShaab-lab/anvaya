@@ -251,7 +251,7 @@ const searchOrganizationsByLocation = async (req, res) => {
         // "Use current location" card: Jaipur, Rajasthan
         const locationData = hasLocation
             ? { ...location, text: [location.city, location.state || location.country].filter(Boolean).join(', ') }
-            : null
+            : {}
         const base = { search: data.search ?? null, location: locationData, location_used: hasLocation, page: data.page, limit: data.limit }
 
         // Location permission denied / geocoding failed and nothing typed

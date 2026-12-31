@@ -92,7 +92,7 @@ const personData = async (req, person, customerId) => (person
         score_max: SCORE_MAX,
         is_you: person.customerId === customerId,
     }
-    : null)
+    : {})
 
 // ---------- Handlers ----------
 
@@ -106,7 +106,7 @@ const listResults = async (req, res) => {
     try {
         if (!(await checkTalent(req, res, data))) return null
 
-        let highlight = null
+        let highlight = {}
         let items
         let total
         if (data.tab === 'winners') {
@@ -131,7 +131,7 @@ const listResults = async (req, res) => {
 
         return res.status(200).json({
             success: true,
-            message: total || highlight ? 'Results fetched successfully' : 'No results announced yet',
+            message: total || highlight.label ? 'Results fetched successfully' : 'No results announced yet',
             data: {
                 tab: data.tab,
                 tabs: TABS,
@@ -166,7 +166,7 @@ const getResultDetails = async (req, res) => {
         ])
 
         const outcome = myResult(project)
-        let mine = null
+        let mine = {}
         if (outcome) {
             const isSelected = outcome === 'selected'
             const titles = {
