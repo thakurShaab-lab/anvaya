@@ -12,6 +12,9 @@ const {
     moveApplicantToNextRound,
     getResultsSummary,
     publishResults,
+    getResultCandidates,
+    updateResults,
+    notifyResults,
 } = require('../../controllers/organization/applicant.controller')
 
 const router = express.Router()
@@ -37,9 +40,15 @@ router.post('/project/applicant/details', parseFormData, requireValidDevice, req
 // Move to Next Round: same fields; schedules the project's next audition round for the applicant and notifies them
 router.post('/project/applicant/next-round', parseFormData, requireValidDevice, requireLogin, moveApplicantToNextRound)
 
-// Publish results popup (winner, selected count, participants to notify): app_id, device_id, customer_id, project_id
+// Results screen / Publish results popup (winner, runner-up, selected, shortlisted, participants): app_id, device_id, customer_id, project_id
 router.post('/project/results/summary', parseFormData, requireValidDevice, requireLogin, getResultsSummary)
-// Publish: same fields; results become visible to talents and every participant is notified
+// "Edit" list: shortlisted and selected applicants. Same fields
+router.post('/project/results/candidates', parseFormData, requireValidDevice, requireLogin, getResultCandidates)
+// Save winner_application_id, runner_up_application_id, selected_application_ids (all optional)
+router.post('/project/results/update', parseFormData, requireValidDevice, requireLogin, updateResults)
+// Publish: same fields + notify (1 = notify every participant, default; 0 = don't)
 router.post('/project/results/publish', parseFormData, requireValidDevice, requireLogin, publishResults)
+// "Notify" button (after publishing): sends every participant their result again
+router.post('/project/results/notify', parseFormData, requireValidDevice, requireLogin, notifyResults)
 
 module.exports = router

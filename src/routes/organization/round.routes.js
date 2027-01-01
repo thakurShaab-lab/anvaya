@@ -30,4 +30,9 @@ router.post('/audition/reschedule', parseFormData, requireValidDevice, requireLo
 // Send / resend the audition slot to the applicant: project_id, round_number, application_id
 router.post('/audition/notify', parseFormData, requireValidDevice, requireLogin, round.notifyAudition)
 
+// Evaluation screen: project_id, round_number, application_id (optional: default the first applicant not evaluated yet)
+router.post('/project/evaluation', parseFormData, requireValidDevice, requireLogin, round.getEvaluation)
+// Submit Evaluation: project_id, round_number, application_id, skill, performance, presentation, creativity (0-10), remarks
+router.post('/project/evaluation/submit', parseFormData, requireValidDevice, requireLogin, round.submitEvaluation)
+
 module.exports = router

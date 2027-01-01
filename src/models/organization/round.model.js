@@ -8,6 +8,7 @@ const { wlProjectRounds } = require('../../schema/wl-project-rounds')
 const { wlProjectApplications } = require('../../schema/wl-project-applications')
 const { wlApplicationRounds } = require('../../schema/wl-application-rounds')
 const { wlApplicationStatusHistory } = require('../../schema/wl-application-status-history')
+const { wlTalentCategories } = require('../../schema/wl-talent-categories')
 const { createNotifications } = require('../notification.model')
 
 // A project can have up to 10 audition rounds (same as the Create Project rounds step)
@@ -482,7 +483,63 @@ const findMySlot = async (customerId, applicationId, roundNumber) => {
     return slot || null
 }
 
+// ---------- Evaluation ----------
+
+// Evaluation screen: every applicant of one round, in slot order ("4 / 12"), with their scores.
+// Only applications the organization can see (submitted, fee not pending).
+const listRoundEvaluations = (projectId, roundNumber) => db
+    .select({
+        applicationRoundId: wlApplicationRounds.applicationRoundId,
+        applicationId: wlApplicationRounds.applicationId,
+        customerId: wlProjectApplications.customerId,
+        firstName: wlCustomers.firstName,
+        lastName: wlCustomers.lastName,
+        profileImage: wlCustomers.profileImage,
+        categoryName: wlTalentCategories.categoryName,
+        slotDate,
+        slotTime: wlApplicationRounds.slotTime,
+        status: wlApplicationRounds.status,
+        score: wlApplicationRounds.score,
+        skillScore: wlApplicationRounds.skillScore,
+        performanceScore: wlApplicationRounds.performanceScore,
+        presentationScore: wlApplicationRounds.presentationScore,
+        creativityScore: wlApplicationRounds.creativityScore,
+        remarks: wlApplicationRounds.remarks,
+        evaluatedAt: wlApplicationRounds.evaluatedAt,
+    })
+    .from(wlApplicationRounds)
+    .innerJoin(wlProjectApplications, eq(wlProjectApplications.applicationId, wlApplicationRounds.applicationId))
+    .innerJoin(wlProjectRounds, and(
+        eq(wlProjectRounds.projectId, wlProjectApplications.projectId),
+        eq(wlProjectRounds.roundNumber, wlApplicationRounds.roundNumber),
+    ))
+    .innerJoin(wlCustomers, eq(wlCustomers.customerId, wlProjectApplications.customerId))
+    .leftJoin(wlTalentCategories, eq(wlTalentCategories.categoryId, wlProjectApplications.categoryId))
+    .where(and(
+        eq(wlProjectApplications.projectId, projectId),
+        eq(wlApplicationRounds.roundNumber, roundNumber),
+        sql`${wlProjectApplications.status} <> 'draft' AND ${wlProjectApplications.paymentStatus} <> 'pending'`,
+    ))
+    .orderBy(slotDate, sql`${wlApplicationRounds.slotTime} IS NULL`, asc(wlApplicationRounds.slotTime), asc(wlApplicationRounds.applicationRoundId))
+
+// Saves one applicant's evaluation (round status -> completed) and sets the application's score to the
+// average of its evaluated rounds (the score the applicant lists sort by); all or nothing
+const saveEvaluation = (applicationRoundId, applicationId, scores) => db.transaction(async (tx) => {
+    await tx.update(wlApplicationRounds)
+        .set({ ...scores, status: 'completed', evaluatedAt: sql`NOW()`, updatedAt: sql`NOW()` })
+        .where(eq(wlApplicationRounds.applicationRoundId, applicationRoundId))
+    await tx.update(wlProjectApplications)
+        .set({
+            score: sql`(SELECT ROUND(AVG(evaluated.score), 1) FROM wl_application_rounds AS evaluated
+                WHERE evaluated.application_id = ${applicationId} AND evaluated.evaluated_at IS NOT NULL)`,
+            updatedAt: sql`NOW()`,
+        })
+        .where(eq(wlProjectApplications.applicationId, applicationId))
+})
+
 module.exports = {
+    listRoundEvaluations,
+    saveEvaluation,
     MAX_ROUNDS,
     SLOT_MINUTES,
     listAuditionDates,

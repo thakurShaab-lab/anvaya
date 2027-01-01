@@ -697,7 +697,170 @@ const notifyAudition = async (req, res) => {
     }
 }
 
+// ---------- Evaluation ----------
+
+// Criteria of the Evaluation screen, in screen order: form field -> column
+const CRITERIA = [
+    { key: 'skill', label: 'Skill', column: 'skillScore' },
+    { key: 'performance', label: 'Performance', column: 'performanceScore' },
+    { key: 'presentation', label: 'Presentation', column: 'presentationScore' },
+    { key: 'creativity', label: 'Creativity', column: 'creativityScore' },
+]
+const MAX_SCORE = 10
+
+// 0 to 10, at most one decimal ("8.5"); a number is accepted too
+const scoreField = (label) => z.preprocess(
+    (value) => (typeof value === 'number' ? String(value) : value),
+    z.string({ error: `${label} score is required` }).trim()
+        .regex(/^\d{1,2}(\.\d)?$/, `${label} score must be a number from 0 to 10 (one decimal at most)`)
+        .transform(Number)
+        .refine((value) => value <= MAX_SCORE, `${label} score must be a number from 0 to 10`)
+)
+
+const evaluationSchema = z.strictObject({
+    ...roundFields,
+    // Optional: which applicant (default: the first one not evaluated yet)
+    application_id: optional(id('Application ID')),
+})
+const submitEvaluationSchema = z.strictObject({
+    ...roundFields,
+    application_id: id('Application ID'),
+    ...Object.fromEntries(CRITERIA.map((item) => [item.key, scoreField(item.label)])),
+    remarks: optionalText('Judge remarks', 500),
+})
+
+// Overall Score = average of the criteria, one decimal (9 + 8.5 + 8 + 9 -> 8.6)
+const overallScore = (scores) => Math.round((scores.reduce((sum, value) => sum + value, 0) / scores.length) * 10) / 10
+const scoreValue = (value) => (value === null || value === undefined ? 0 : Number(value))
+
+// The round's applicants, or sends the error and returns null
+const loadEvaluationRound = async (req, res, data) => {
+    if (!(await findOrganization(req, res, data))) return null
+    const round = await loadRound(res, data)
+    if (!round) return null
+    const rows = await roundModel.listRoundEvaluations(round.projectId, round.roundNumber)
+    if (!rows.length) {
+        sendError(res, 404, 'No applicants are scheduled for this round yet', 'round_number')
+        return null
+    }
+    return { round, rows }
+}
+
+// Evaluation screen data for one applicant of the round
+const evaluationData = async (req, round, rows, index) => {
+    const row = rows[index]
+    const isEvaluated = Boolean(row.evaluatedAt)
+    const slotText = row.slotTime ? `Slot ${timeLabel(row.slotTime)}` : null
+    // Next / previous applicant to evaluate (arrows or "Submit Evaluation" -> next)
+    const nextPending = rows.find((item, position) => position > index && !item.evaluatedAt && item.status !== 'absent')
+        ?? rows.find((item, position) => position < index && !item.evaluatedAt && item.status !== 'absent')
+    return {
+        project_id: round.projectId,
+        project_name: round.projectName,
+        round_number: round.roundNumber,
+        round_title: roundTitle(round),
+        position: index + 1,
+        total: rows.length,
+        // "4 / 12"
+        position_text: `${index + 1} / ${rows.length}`,
+        evaluated_count: rows.filter((item) => item.evaluatedAt).length,
+        applicant: {
+            application_id: row.applicationId,
+            customer_id: row.customerId,
+            name: `${row.firstName} ${row.lastName || ''}`.trim(),
+            profile_image: await resolveImageUrl(req, 'customers', row.profileImage),
+            category: row.categoryName,
+            slot_date: row.slotDate,
+            slot_time: shortTime(row.slotTime),
+            slot_time_text: timeLabel(row.slotTime),
+            // "Classical Dance · Slot 11:20 AM"
+            subtitle: [row.categoryName, slotText].filter(Boolean).join(' · '),
+        },
+        criteria: CRITERIA.map((item) => ({ key: item.key, label: item.label, score: scoreValue(row[item.column]), max_score: MAX_SCORE })),
+        overall_score: scoreValue(row.score),
+        max_score: MAX_SCORE,
+        remarks: row.remarks ?? '',
+        round_status: row.status,
+        is_evaluated: isEvaluated,
+        is_absent: row.status === 'absent',
+        evaluated_at: row.evaluatedAt,
+        previous_application_id: index > 0 ? rows[index - 1].applicationId : null,
+        next_application_id: index < rows.length - 1 ? rows[index + 1].applicationId : null,
+        // The next applicant still to evaluate (null = everyone is evaluated)
+        next_pending_application_id: nextPending ? nextPending.applicationId : null,
+    }
+}
+
+// POST /project/evaluation: Evaluation screen (applicant, "4 / 12", criteria scores, overall score, remarks)
+const getEvaluation = async (req, res) => {
+    const result = evaluationSchema.safeParse(req.body ?? {})
+    if (!result.success) return sendBadRequest(res, result.error)
+    const data = result.data
+
+    try {
+        const loaded = await loadEvaluationRound(req, res, data)
+        if (!loaded) return
+        const { round, rows } = loaded
+
+        let index
+        if (data.application_id) {
+            index = rows.findIndex((row) => row.applicationId === data.application_id)
+            if (index < 0) return sendError(res, 404, 'This applicant is not scheduled for this round', 'application_id')
+        } else {
+            index = rows.findIndex((row) => !row.evaluatedAt && row.status !== 'absent')
+            if (index < 0) index = 0
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: 'Evaluation fetched successfully',
+            data: await evaluationData(req, round, rows, index),
+        })
+    } catch (error) {
+        return handleServerError(res, error, 'Evaluation fetch')
+    }
+}
+
+// POST /project/evaluation/submit: saves the criteria scores and remarks (a second submit updates them)
+const submitEvaluation = async (req, res) => {
+    const result = submitEvaluationSchema.safeParse(req.body ?? {})
+    if (!result.success) return sendBadRequest(res, result.error)
+    const data = result.data
+
+    try {
+        const loaded = await loadEvaluationRound(req, res, data)
+        if (!loaded) return
+        const { round, rows } = loaded
+        if (round.projectStatus === 'draft') return sendError(res, 409, 'Publish the project before evaluating applicants', 'project_id')
+
+        const index = rows.findIndex((row) => row.applicationId === data.application_id)
+        if (index < 0) return sendError(res, 404, 'This applicant is not scheduled for this round', 'application_id')
+        const row = rows[index]
+        if (row.status === 'absent') return sendError(res, 409, 'This applicant was marked absent for this round', 'application_id')
+
+        const overall = overallScore(CRITERIA.map((item) => data[item.key]))
+        await roundModel.saveEvaluation(row.applicationRoundId, row.applicationId, {
+            ...Object.fromEntries(CRITERIA.map((item) => [item.column, data[item.key].toFixed(1)])),
+            score: overall.toFixed(1),
+            remarks: data.remarks ?? null,
+        })
+        logger.info('Applicant evaluated', { projectId: round.projectId, roundNumber: round.roundNumber, applicationId: row.applicationId })
+
+        const updated = await roundModel.listRoundEvaluations(round.projectId, round.roundNumber)
+        const position = updated.findIndex((item) => item.applicationId === row.applicationId)
+        return res.status(200).json({
+            success: true,
+            message: `Evaluation submitted. Overall score ${overall.toFixed(1)}.`,
+            data: await evaluationData(req, round, updated, position),
+        })
+    } catch (error) {
+        return handleServerError(res, error, 'Evaluation submit')
+    }
+}
+
 module.exports = {
+    getEvaluation,
+    submitEvaluation,
     listJudges,
     setRoundJudges,
     inviteJudge,
@@ -710,4 +873,5 @@ module.exports = {
     INVITE_LABELS,
     dateLabel,
     timeLabel,
+    idList,
 }

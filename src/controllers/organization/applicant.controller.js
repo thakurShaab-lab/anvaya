@@ -10,6 +10,7 @@ const applicationModel = require('../../models/talent/application.model')
 const portfolioModel = require('../../models/talent/portfolio.model')
 const { APPLICATION_DIR } = require('../talent/application.controller')
 const { PORTFOLIO_MEDIA_DIR } = require('../talent/portfolioMedia.controller')
+const { idList } = require('./round.controller')
 
 const { id, integer, optionalText, choice, withDefault, baseFields } = fields
 const optional = (schema) => z.preprocess((value) => (value === '' || value === null ? undefined : value), schema.optional())
@@ -643,9 +644,40 @@ const moveApplicantToNextRound = async (req, res) => {
 // ---------- Publish results ----------
 
 const resultsSchema = z.strictObject({ ...baseFields, project_id: id('Project ID') })
+const publishSchema = resultsSchema.extend({
+    // "Notify all participants" checkbox: 1 (default) = notify everyone, 0 = publish without notifying
+    notify: z.preprocess(
+        (value) => (value === undefined || value === null || value === '' ? '1' : String(value)),
+        z.enum(['0', '1'], { error: 'Notify must be 1 or 0' })
+    ),
+})
+// Optional winner / runner-up: not sent = keep the current one, 0 = nobody
+const resultPick = (label) => z.preprocess(
+    (value) => (value === undefined || value === null || value === '' ? undefined : String(value).trim()),
+    z.string().regex(/^\d{1,10}$/, `Select a valid ${label}`).transform(Number).optional()
+)
+const updateResultsSchema = resultsSchema.extend({
+    winner_application_id: resultPick('winner'),
+    runner_up_application_id: resultPick('runner up'),
+    // Optional: the full list of selected applicants (winner and runner-up are always selected). Not sent = keep.
+    selected_application_ids: z.preprocess(
+        (value) => (value === '' || value === null ? undefined : value),
+        idList('Selected application ID', 500).optional()
+    ),
+})
 
 const PUBLISH_NOTE = "Results become visible on the project page and can't be edited after 24 hours."
-const person = (row) => (row ? { customer_id: row.customerId, name: row.name } : {})
+const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
+
+const resultPersonData = async (req, row) => (row
+    ? {
+        application_id: row.applicationId,
+        customer_id: row.customerId,
+        name: row.name,
+        profile_image: await resolveImageUrl(req, 'customers', row.profileImage),
+        score: row.score === null ? null : Number(row.score),
+    }
+    : {})
 
 // The organization's project for publishing; sends the error and returns null when not found
 const loadResultsProject = async (req, res, data) => {
@@ -655,47 +687,127 @@ const loadResultsProject = async (req, res, data) => {
     return project
 }
 
-// Popup data (and the state after publishing)
-const resultsData = (project, summary) => {
+// Results screen / Publish results popup data (and the state after publishing)
+const resultsData = async (req, project, summary) => {
     const isPublished = Boolean(project.resultsAnnouncedAt)
+    const faces = await Promise.all(summary.selectedPeople.map(async (row) => ({
+        application_id: row.applicationId,
+        profile_image: await resolveImageUrl(req, 'customers', row.profileImage),
+    })))
     return {
         project_id: project.projectId,
         project_name: project.projectName,
+        results_status: isPublished ? 'published' : 'draft',
+        // "Nritya Utsav 2026 · Draft"
+        subtitle: `${project.projectName} · ${isPublished ? 'Published' : 'Draft'}`,
         title: 'Publish results?',
         note: PUBLISH_NOTE,
-        winner: person(summary.winner),
-        runner_up: person(summary.runnerUp),
+        winner: await resultPersonData(req, summary.winner),
+        runner_up: await resultPersonData(req, summary.runnerUp),
+        // "SELECTED · 12" with the first faces and "+6"
+        selected: {
+            count: summary.selected,
+            label: `Selected · ${summary.selected}`,
+            faces,
+            more_count: Math.max(0, summary.selected - faces.length),
+        },
         selected_count: summary.selected,
+        shortlisted: { count: summary.shortlisted, label: `Shortlisted · ${summary.shortlisted}` },
         notify_count: summary.participants,
-        notify_text: `${summary.participants} participant${summary.participants === 1 ? '' : 's'}`,
+        notify_text: plural(summary.participants, 'participant'),
+        // "Notify all 318 participants"
+        notify_label: `Notify all ${plural(summary.participants, 'participant')}`,
         is_published: isPublished,
         results_announced_at: project.resultsAnnouncedAt,
         // Results can be changed until this time (24 hours after publishing)
         editable_until: isPublished ? project.editableUntil : null,
         is_editable: project.isEditable,
         can_publish: !isPublished && project.status !== 'draft' && summary.selected > 0,
+        can_notify: isPublished && summary.participants > 0,
     }
 }
 
-// POST /project/results/summary: Publish results? popup (winner, selected count, participants to notify)
+const sendResults = async (req, res, project, message) => res.status(200).json({
+    success: true,
+    message,
+    data: await resultsData(req, project, await applicantModel.findResultsSummary(project.projectId)),
+})
+
+// POST /project/results/summary: Results screen / Publish results? popup
 const getResultsSummary = async (req, res) => {
     const result = resultsSchema.safeParse(req.body ?? {})
+    if (!result.success) return sendBadRequest(res, result.error)
+
+    try {
+        const project = await loadResultsProject(req, res, result.data)
+        if (!project) return
+        return sendResults(req, res, project, 'Results summary fetched successfully')
+    } catch (error) {
+        return handleServerError(res, error, 'Results summary')
+    }
+}
+
+// POST /project/results/candidates: the "Edit" list (shortlisted and selected applicants, best score first)
+const getResultCandidates = async (req, res) => {
+    const result = resultsSchema.safeParse(req.body ?? {})
+    if (!result.success) return sendBadRequest(res, result.error)
+
+    try {
+        const project = await loadResultsProject(req, res, result.data)
+        if (!project) return
+        const rows = await applicantModel.listResultCandidates(project.projectId)
+        const candidates = await Promise.all(rows.map(async (row) => ({
+            ...(await resultPersonData(req, row)),
+            status: row.status,
+            result_position: row.position,
+            is_selected: row.status === 'selected',
+        })))
+        return res.status(200).json({
+            success: true,
+            message: candidates.length ? 'Candidates fetched successfully' : 'No shortlisted applicants yet',
+            data: { project_id: project.projectId, is_editable: project.isEditable, total: candidates.length, candidates },
+        })
+    } catch (error) {
+        return handleServerError(res, error, 'Result candidates')
+    }
+}
+
+// POST /project/results/update: winner, runner-up and the selected list ("Edit"); until 24 hours after publishing
+const updateResults = async (req, res) => {
+    const result = updateResultsSchema.safeParse(req.body ?? {})
     if (!result.success) return sendBadRequest(res, result.error)
     const data = result.data
 
     try {
         const project = await loadResultsProject(req, res, data)
         if (!project) return
-        const summary = await applicantModel.findResultsSummary(project.projectId)
-        return res.status(200).json({ success: true, message: 'Results summary fetched successfully', data: resultsData(project, summary) })
+        if (!project.isEditable) return sendError(res, 409, 'Results can no longer be edited (24 hours after publishing)', 'project_id')
+
+        const candidates = await applicantModel.listResultCandidates(project.projectId)
+        const ids = new Set(candidates.map((row) => row.applicationId))
+        const current = (position) => candidates.find((row) => row.position === position)?.applicationId ?? null
+        const winnerId = data.winner_application_id === undefined ? current('winner') : data.winner_application_id || null
+        const runnerUpId = data.runner_up_application_id === undefined ? current('runner_up') : data.runner_up_application_id || null
+
+        if (winnerId && !ids.has(winnerId)) return sendError(res, 400, 'The winner must be a shortlisted or selected applicant', 'winner_application_id')
+        if (runnerUpId && !ids.has(runnerUpId)) return sendError(res, 400, 'The runner up must be a shortlisted or selected applicant', 'runner_up_application_id')
+        if (winnerId && winnerId === runnerUpId) return sendError(res, 400, 'The winner and the runner up must be different applicants', 'runner_up_application_id')
+        const unknown = (data.selected_application_ids ?? []).find((applicationId) => !ids.has(applicationId))
+        if (unknown) return sendError(res, 400, `Application ${unknown} is not a shortlisted or selected applicant of this project`, 'selected_application_ids')
+
+        await applicantModel.updateResults(project.projectId, { winnerId, runnerUpId, selectedIds: data.selected_application_ids })
+        logger.info('Project results updated', { projectId: project.projectId })
+        return sendResults(req, res, project, project.resultsAnnouncedAt
+            ? 'Results updated. Use Notify to tell the participants about the changes.'
+            : 'Results updated')
     } catch (error) {
-        return handleServerError(res, error, 'Results summary')
+        return handleServerError(res, error, 'Results update')
     }
 }
 
-// POST /project/results/publish: makes the results visible to talents and notifies every participant
+// POST /project/results/publish: makes the results visible to talents; notify 1 = notify every participant
 const publishResults = async (req, res) => {
-    const result = resultsSchema.safeParse(req.body ?? {})
+    const result = publishSchema.safeParse(req.body ?? {})
     if (!result.success) return sendBadRequest(res, result.error)
     const data = result.data
 
@@ -708,19 +820,36 @@ const publishResults = async (req, res) => {
         const summary = await applicantModel.findResultsSummary(project.projectId)
         if (!summary.selected) return sendError(res, 400, 'Select at least one applicant before publishing the results', 'project_id')
 
-        if (!(await applicantModel.publishResults(project.projectId, data.customer_id))) {
+        const notify = data.notify === '1'
+        if (!(await applicantModel.publishResults(project.projectId, data.customer_id, notify))) {
             return sendError(res, 409, 'Results for this project are already published', 'project_id')
         }
-        logger.info('Project results published', { projectId: project.projectId, notified: summary.participants })
+        logger.info('Project results published', { projectId: project.projectId, notified: notify ? summary.participants : 0 })
 
         const published = await applicantModel.findResultsProject(project.projectId, data.customer_id)
-        return res.status(200).json({
-            success: true,
-            message: `Results published. ${summary.participants} participant${summary.participants === 1 ? '' : 's'} notified.`,
-            data: resultsData(published, summary),
-        })
+        return sendResults(req, res, published, notify
+            ? `Results published. ${plural(summary.participants, 'participant')} notified.`
+            : 'Results published without notifying the participants.')
     } catch (error) {
         return handleServerError(res, error, 'Publish results')
+    }
+}
+
+// POST /project/results/notify: "Notify" button; sends every participant their result (results must be published)
+const notifyResults = async (req, res) => {
+    const result = resultsSchema.safeParse(req.body ?? {})
+    if (!result.success) return sendBadRequest(res, result.error)
+
+    try {
+        const project = await loadResultsProject(req, res, result.data)
+        if (!project) return
+        if (!project.resultsAnnouncedAt) return sendError(res, 409, 'Publish the results before notifying the participants', 'project_id')
+
+        const notified = await applicantModel.resendResultNotifications(project.projectId)
+        logger.info('Result notifications sent', { projectId: project.projectId, notified })
+        return sendResults(req, res, project, notified ? `${plural(notified, 'participant')} notified` : 'No participants to notify')
+    } catch (error) {
+        return handleServerError(res, error, 'Notify results')
     }
 }
 
@@ -733,5 +862,8 @@ module.exports = {
     getApplicantDetail,
     moveApplicantToNextRound,
     getResultsSummary,
+    getResultCandidates,
+    updateResults,
     publishResults,
+    notifyResults,
 }

@@ -14,7 +14,13 @@ const wlApplicationRounds = mysqlTable("wl_application_rounds", {
 	notifiedAt: datetime("notified_at", { mode: 'string'}),
 	respondedAt: datetime("responded_at", { mode: 'string'}),
 	score: decimal({ precision: 3, scale: 1, unsigned: true }),
+	// Evaluation: criteria scores 0-10; score = their average
+	skillScore: decimal("skill_score", { precision: 3, scale: 1, unsigned: true }),
+	performanceScore: decimal("performance_score", { precision: 3, scale: 1, unsigned: true }),
+	presentationScore: decimal("presentation_score", { precision: 3, scale: 1, unsigned: true }),
+	creativityScore: decimal("creativity_score", { precision: 3, scale: 1, unsigned: true }),
 	remarks: varchar({ length: 500 }),
+	evaluatedAt: datetime("evaluated_at", { mode: 'string'}),
 	createdAt: datetime("created_at", { mode: 'string'}).default(sql`(CURRENT_TIMESTAMP)`).notNull(),
 	updatedAt: datetime("updated_at", { mode: 'string'}),
 },

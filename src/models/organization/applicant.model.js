@@ -1,4 +1,4 @@
-const { and, asc, desc, eq, sql } = require('drizzle-orm')
+const { and, asc, desc, eq, inArray, sql } = require('drizzle-orm')
 const db = require('../../config/drizzle')
 const { wlCustomers } = require('../../schema/wl-customers')
 const { wlPortfolio } = require('../../schema/wl-portfolio')
@@ -281,27 +281,54 @@ const findResultsProject = async (projectId, customerId) => {
     return project || null
 }
 
-// Publish results popup: the winner (and runner-up), how many are selected, how many participants are notified
+// Results screen: winner and runner-up (photo, score), the selected applicants (first faces), counts
+const resultPerson = {
+    applicationId: wlProjectApplications.applicationId,
+    customerId: wlCustomers.customerId,
+    name: applicantName,
+    profileImage: wlCustomers.profileImage,
+    score: wlProjectApplications.score,
+}
+const SELECTED_FACES = 5
+
 const findResultsSummary = async (projectId) => {
-    const person = (position) => db
-        .select({ customerId: wlCustomers.customerId, name: applicantName })
+    const people = (condition, limit) => db
+        .select(resultPerson)
         .from(wlProjectApplications)
         .innerJoin(wlCustomers, eq(wlCustomers.customerId, wlProjectApplications.customerId))
-        .where(and(eq(wlProjectApplications.projectId, projectId), submittedApplication, eq(wlProjectApplications.resultPosition, position)))
-        .orderBy(asc(wlProjectApplications.applicationId))
-        .limit(1)
-    const [[winner], [runnerUp], [counts]] = await Promise.all([
-        person('winner'),
-        person('runner_up'),
+        .where(and(eq(wlProjectApplications.projectId, projectId), submittedApplication, condition))
+        .orderBy(sql`${wlProjectApplications.score} IS NULL`, desc(wlProjectApplications.score), asc(wlProjectApplications.applicationId))
+        .limit(limit)
+    const [[winner], [runnerUp], selectedPeople, [counts]] = await Promise.all([
+        people(eq(wlProjectApplications.resultPosition, 'winner'), 1),
+        people(eq(wlProjectApplications.resultPosition, 'runner_up'), 1),
+        people(eq(wlProjectApplications.status, 'selected'), SELECTED_FACES),
         db.select({
             participants: sql`COUNT(*)`.mapWith(Number),
             selected: sql`COALESCE(SUM(${wlProjectApplications.status} = 'selected'), 0)`.mapWith(Number),
+            shortlisted: sql`COALESCE(SUM(${wlProjectApplications.status} = 'shortlisted'), 0)`.mapWith(Number),
         })
             .from(wlProjectApplications)
             .where(and(eq(wlProjectApplications.projectId, projectId), submittedApplication)),
     ])
-    return { winner: winner || null, runnerUp: runnerUp || null, selected: counts.selected, participants: counts.participants }
+    return {
+        winner: winner || null,
+        runnerUp: runnerUp || null,
+        selectedPeople,
+        selected: counts.selected,
+        shortlisted: counts.shortlisted,
+        participants: counts.participants,
+    }
 }
+
+// Applicants who can be picked in the results (shortlisted or selected), best score first
+const RESULT_STATUSES = ['shortlisted', 'selected']
+const listResultCandidates = (projectId) => db
+    .select({ ...resultPerson, status: wlProjectApplications.status, position: wlProjectApplications.resultPosition })
+    .from(wlProjectApplications)
+    .innerJoin(wlCustomers, eq(wlCustomers.customerId, wlProjectApplications.customerId))
+    .where(and(eq(wlProjectApplications.projectId, projectId), submittedApplication, inArray(wlProjectApplications.status, RESULT_STATUSES)))
+    .orderBy(sql`${wlProjectApplications.score} IS NULL`, desc(wlProjectApplications.score), asc(wlProjectApplications.applicationId))
 
 // Result notification of each participant
 const RESULT_NOTIFICATIONS = {
@@ -311,20 +338,8 @@ const RESULT_NOTIFICATIONS = {
     not_selected: ['Results announced', 'Results are out. Thank you for performing.'],
 }
 
-// Publishes the results (results_announced_at = now) and notifies every participant, all or nothing.
-// False when the results were already published or the project is a draft.
-const publishResults = async (projectId, customerId) => db.transaction(async (tx) => {
-    const [result] = await tx
-        .update(wlProjects)
-        .set({ resultsAnnouncedAt: sql`NOW()` })
-        .where(and(
-            eq(wlProjects.projectId, projectId),
-            eq(wlProjects.customerId, customerId),
-            sql`${wlProjects.resultsAnnouncedAt} IS NULL`,
-            sql`${wlProjects.status} <> 'draft'`,
-        ))
-    if (result.affectedRows === 0) return false
-
+// Sends every participant their result notification; returns how many were notified
+const notifyResults = async (tx, projectId) => {
     const [project] = await tx.select({ projectName: wlProjects.projectName }).from(wlProjects).where(eq(wlProjects.projectId, projectId))
     const participants = await tx
         .select({ customerId: wlProjectApplications.customerId, status: wlProjectApplications.status, position: wlProjectApplications.resultPosition })
@@ -343,7 +358,62 @@ const publishResults = async (projectId, customerId) => db.transaction(async (tx
             referenceId: projectId,
         }
     }), tx)
+    return participants.length
+}
+
+// Publishes the results (results_announced_at = now) and, when notify is on, notifies every participant; all or nothing.
+// False when the results were already published or the project is a draft.
+const publishResults = async (projectId, customerId, notify = true) => db.transaction(async (tx) => {
+    const [result] = await tx
+        .update(wlProjects)
+        .set({ resultsAnnouncedAt: sql`NOW()` })
+        .where(and(
+            eq(wlProjects.projectId, projectId),
+            eq(wlProjects.customerId, customerId),
+            sql`${wlProjects.resultsAnnouncedAt} IS NULL`,
+            sql`${wlProjects.status} <> 'draft'`,
+        ))
+    if (result.affectedRows === 0) return false
+    if (notify) await notifyResults(tx, projectId)
     return true
+})
+
+// "Notify" button: sends the result notifications again (e.g. after editing, or published without notifying)
+const resendResultNotifications = (projectId) => db.transaction((tx) => notifyResults(tx, projectId))
+
+// Saves the results picked on the Results screen, all or nothing:
+//   winner / runner-up -> result_position (and selected); everyone else loses their position
+//   selectedIds (when given) -> exactly these (plus winner and runner-up) are selected; earlier selected ones go back to shortlisted
+const updateResults = (projectId, { winnerId, runnerUpId, selectedIds }) => db.transaction(async (tx) => {
+    const rows = await tx
+        .select({ applicationId: wlProjectApplications.applicationId, status: wlProjectApplications.status })
+        .from(wlProjectApplications)
+        .where(and(eq(wlProjectApplications.projectId, projectId), submittedApplication, inArray(wlProjectApplications.status, RESULT_STATUSES)))
+        .for('update')
+
+    const currentSelected = rows.filter((row) => row.status === 'selected').map((row) => row.applicationId)
+    const picked = new Set([...(selectedIds ?? currentSelected), winnerId, runnerUpId].filter(Boolean))
+    const toSelect = rows.filter((row) => picked.has(row.applicationId) && row.status !== 'selected').map((row) => row.applicationId)
+    const toShortlist = rows.filter((row) => !picked.has(row.applicationId) && row.status === 'selected').map((row) => row.applicationId)
+
+    if (toSelect.length) {
+        await tx.update(wlProjectApplications).set({ status: 'selected', updatedAt: sql`NOW()` })
+            .where(inArray(wlProjectApplications.applicationId, toSelect))
+    }
+    if (toShortlist.length) {
+        await tx.update(wlProjectApplications).set({ status: 'shortlisted', updatedAt: sql`NOW()` })
+            .where(inArray(wlProjectApplications.applicationId, toShortlist))
+    }
+    const history = [
+        ...toSelect.map((applicationId) => ({ applicationId, status: 'selected', createdAt: sql`NOW()` })),
+        ...toShortlist.map((applicationId) => ({ applicationId, status: 'shortlisted', createdAt: sql`NOW()` })),
+    ]
+    if (history.length) await tx.insert(wlApplicationStatusHistory).values(history)
+
+    await tx.update(wlProjectApplications).set({ resultPosition: null })
+        .where(and(eq(wlProjectApplications.projectId, projectId), sql`${wlProjectApplications.resultPosition} IS NOT NULL`))
+    if (winnerId) await tx.update(wlProjectApplications).set({ resultPosition: 'winner' }).where(eq(wlProjectApplications.applicationId, winnerId))
+    if (runnerUpId) await tx.update(wlProjectApplications).set({ resultPosition: 'runner_up' }).where(eq(wlProjectApplications.applicationId, runnerUpId))
 })
 
 // Reject screen: active reasons in screen order
@@ -444,6 +514,9 @@ module.exports = {
     findResultsProject,
     findResultsSummary,
     publishResults,
+    listResultCandidates,
+    resendResultNotifications,
+    updateResults,
     listRejectReasons,
     findRejectReason,
     findRejectApplicant,
