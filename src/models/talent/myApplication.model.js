@@ -104,6 +104,11 @@ const findMyApplication = async (applicationId, customerId) => {
             status: wlApplicationRounds.status,
             score: wlApplicationRounds.score,
             remarks: wlApplicationRounds.remarks,
+            // The talent's own audition slot (date NULL = the round date) and invitation status
+            slotDate: wlApplicationRounds.slotDate,
+            slotTime: wlApplicationRounds.slotTime,
+            inviteStatus: wlApplicationRounds.inviteStatus,
+            rescheduleNote: wlApplicationRounds.rescheduleNote,
             createdAt: wlApplicationRounds.createdAt,
             updatedAt: wlApplicationRounds.updatedAt,
         })

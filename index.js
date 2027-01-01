@@ -118,6 +118,7 @@ app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/masterData
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/verification.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/project.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/applicant.routes'))
+app.use(`${env.apiBasePath}/auth`, require('./src/routes/organization/round.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/plan.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/payment.routes'))
 app.use(`${env.apiBasePath}/auth`, require('./src/routes/talent/support.routes'))

@@ -5,6 +5,18 @@ const { fields, sendError, sendBadRequest, handleServerError } = require('../org
 const { IMAGE_DIRS } = require('./home.controller')
 const { applicationCode, dateTimeText } = require('./application.controller')
 const myApplicationModel = require('../../models/talent/myApplication.model')
+const roundModel = require('../../models/organization/round.model')
+
+const INVITE_LABELS = {
+    not_notified: 'Not yet notified',
+    notified: 'Please confirm',
+    confirmed: 'Confirmed',
+    reschedule_requested: 'Reschedule requested',
+}
+// The talent can answer once told, while the round is scheduled and its day has not passed
+const canRespond = (slot, day) => slot.inviteStatus !== 'not_notified' && slot.status !== 'completed' && slot.status !== 'absent'
+    && slot.roundStatus !== 'completed' && slot.roundStatus !== 'absent'
+    && String(day).slice(0, 10) >= new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10)
 
 const { id, integer, choice, withDefault, baseFields } = fields
 
@@ -324,8 +336,11 @@ const getAuditionDetails = async (req, res) => {
             : (rounds.find((item) => item.status === 'scheduled') ?? rounds.at(-1))
         if (!picked) return sendError(res, 404, 'Audition details are not available yet', data.round_number ? 'round_number' : 'application_id')
 
-        const { round, status } = picked
-        const [year, month, day] = ymd(round.roundDate)
+        const { round, status, result: myRound } = picked
+        // The talent's own slot (Audition schedule), else the round's date and start time
+        const auditionDate = myRound.slotDate ?? round.roundDate
+        const auditionTime = myRound.slotTime ?? round.startTime
+        const [year, month, day] = ymd(auditionDate)
         const isOnline = round.mode === 'online'
         const venue = isOnline
             ? null
@@ -333,7 +348,7 @@ const getAuditionDetails = async (req, res) => {
                 .filter(Boolean).join(', ') || null
 
         // Add to Calendar: local (India) date-times; the end = start + the round's duration
-        const startTime = String(round.startTime ?? '09:00:00').slice(0, 8)
+        const startTime = String(auditionTime ?? '09:00:00').slice(0, 8)
         const start = new Date(Date.UTC(year, month - 1, day, ...startTime.split(':').map(Number)))
         const end = new Date(start.getTime() + (round.durationMinutes || 60) * 60000)
         const localText = (date) => date.toISOString().slice(0, 19).replace('T', ' ')
@@ -352,12 +367,19 @@ const getAuditionDetails = async (req, res) => {
                 status_label: ROUND_STATUS_LABELS[status],
                 mode: round.mode,
                 mode_label: MODE_LABELS[round.mode],
-                date: round.roundDate,
+                date: auditionDate,
                 date_day: String(day),
                 date_month: MONTHS[month - 1].toUpperCase(),
                 date_text: `${day} ${MONTHS[month - 1]} ${year}`,
-                time: timeText(round.startTime),
+                time: timeText(auditionTime),
                 reporting_time: timeText(round.reportingTime),
+                // Confirm / Request reschedule (POST /application/audition/respond)
+                invitation: {
+                    invite_status: myRound.inviteStatus,
+                    status_label: INVITE_LABELS[myRound.inviteStatus],
+                    reschedule_note: myRound.inviteStatus === 'reschedule_requested' ? myRound.rescheduleNote : null,
+                    can_respond: canRespond(myRound, auditionDate),
+                },
                 duration_minutes: round.durationMinutes,
                 venue,
                 city: round.city,
@@ -382,4 +404,48 @@ const getAuditionDetails = async (req, res) => {
     }
 }
 
-module.exports = { checkTalent, listMyApplications, getApplicationStatus, getApplicationRounds, getAuditionDetails }
+// POST /application/audition/respond: the talent confirms the audition slot, or asks the organization to reschedule
+const respondSchema = z.strictObject({
+    ...baseFields,
+    application_id: id('Application ID'),
+    round_number: integer('Round number', 1, 255),
+    response: choice('Response', ['confirm', 'reschedule']),
+    // Reason / preferred time for a reschedule request
+    note: z.preprocess((value) => (value === '' || value === null ? undefined : value),
+        z.string().trim().max(500, 'Note must be 500 characters or less').optional()),
+})
+
+const respondToAudition = async (req, res) => {
+    const result = respondSchema.safeParse(req.body ?? {})
+    if (!result.success) return sendBadRequest(res, result.error)
+    const data = result.data
+
+    try {
+        if (!(await checkTalent(req, res, data))) return null
+        const slot = await roundModel.findMySlot(data.customer_id, data.application_id, data.round_number)
+        if (!slot) return sendError(res, 404, 'You are not scheduled for this round', 'round_number')
+        if (!canRespond(slot, slot.day) || ['rejected', 'selected'].includes(slot.applicationStatus)) {
+            return sendError(res, 409, 'This audition can no longer be changed', 'round_number')
+        }
+
+        const inviteStatus = data.response === 'confirm' ? 'confirmed' : 'reschedule_requested'
+        await roundModel.saveSlotResponse(slot.applicationRoundId, inviteStatus, data.note ?? null)
+
+        return res.status(200).json({
+            success: true,
+            message: inviteStatus === 'confirmed' ? 'Audition slot confirmed' : 'Reschedule request sent to the organization',
+            data: {
+                application_id: data.application_id,
+                round_number: slot.roundNumber,
+                date: slot.day,
+                time: timeText(slot.slotTime),
+                invite_status: inviteStatus,
+                status_label: INVITE_LABELS[inviteStatus],
+            },
+        })
+    } catch (error) {
+        return handleServerError(res, error, 'Audition response')
+    }
+}
+
+module.exports = { checkTalent, listMyApplications, getApplicationStatus, getApplicationRounds, getAuditionDetails, respondToAudition }

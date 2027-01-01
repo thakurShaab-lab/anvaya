@@ -23,7 +23,7 @@ const wlCustomers = mysqlTable("wl_customers", {
 	state: varchar({ length: 100 }),
 	country: varchar({ length: 100 }),
 	profileImage: varchar("profile_image", { length: 255 }),
-	status: mysqlEnum(['0','1','2']).default('1').notNull(),                                                   // 1=Active,0=Inactive,2=Delete
+	status: mysqlEnum(['0','1','2']).default('1').notNull(),
 	verificationStatus: mysqlEnum("verification_status", ['pending','verified','rejected']),
 	verifiedAt: datetime("verified_at", { mode: 'string'}),
 	verifiedBy: int("verified_by", { unsigned: true }).references(() => wlAdmin.adminId, { onDelete: "set null", onUpdate: "cascade" } ),

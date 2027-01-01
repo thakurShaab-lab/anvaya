@@ -2,7 +2,17 @@ const express = require('express')
 const { parseFormData } = require('../../middleware/formData')
 const { requireValidDevice } = require('../../middleware/validateDevice')
 const { requireLogin } = require('../../middleware/auth')
-const { listApplicants, listAllApplicants, updateApplicantStatus, getRejectForm, rejectApplicant } = require('../../controllers/organization/applicant.controller')
+const {
+    listApplicants,
+    listAllApplicants,
+    updateApplicantStatus,
+    getRejectForm,
+    rejectApplicant,
+    getApplicantDetail,
+    moveApplicantToNextRound,
+    getResultsSummary,
+    publishResults,
+} = require('../../controllers/organization/applicant.controller')
 
 const router = express.Router()
 
@@ -21,5 +31,15 @@ router.post('/project/applicant-status', parseFormData, requireValidDevice, requ
 router.post('/project/applicant/reject-form', parseFormData, requireValidDevice, requireLogin, getRejectForm)
 // Reject: same fields + reason_id, note (optional, up to 500 characters); the reason is shared with the applicant
 router.post('/project/applicant/reject', parseFormData, requireValidDevice, requireLogin, rejectApplicant)
+
+// Applicant detail (header, Profile, Portfolio, Application, Documents, Media): app_id, device_id, customer_id, project_id, application_id
+router.post('/project/applicant/details', parseFormData, requireValidDevice, requireLogin, getApplicantDetail)
+// Move to Next Round: same fields; schedules the project's next audition round for the applicant and notifies them
+router.post('/project/applicant/next-round', parseFormData, requireValidDevice, requireLogin, moveApplicantToNextRound)
+
+// Publish results popup (winner, selected count, participants to notify): app_id, device_id, customer_id, project_id
+router.post('/project/results/summary', parseFormData, requireValidDevice, requireLogin, getResultsSummary)
+// Publish: same fields; results become visible to talents and every participant is notified
+router.post('/project/results/publish', parseFormData, requireValidDevice, requireLogin, publishResults)
 
 module.exports = router

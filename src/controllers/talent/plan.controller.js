@@ -4,6 +4,7 @@ const { fields, sendError, sendBadRequest, handleServerError } = require('../org
 const { PAYMENT_METHODS, UPI_PATTERN } = require('./applicationPayment.controller')
 const { findCustomer } = require('../../models/talent/experience.model')
 const planModel = require('../../models/plan.model')
+const registrationFeeModel = require('../../models/organization/registrationFee.model')
 
 const { id, baseFields } = fields
 
@@ -40,6 +41,16 @@ const purchaseSchema = z.strictObject({
     if (data.payment_method === 'upi' && !data.upi_id) {
         ctx.addIssue({ code: 'custom', path: ['upi_id'], message: 'UPI ID is required for UPI payments' })
     }
+})
+
+const checkoutSchema = z.strictObject({
+    ...baseFields,
+    plan_id: id('Plan ID'),
+    // Optional: the coupon typed in the coupon box, e.g. "ANVAYA20"
+    coupon_code: z.preprocess(
+        (value) => (value === '' || value === null ? undefined : value),
+        z.string().trim().toUpperCase().max(50, 'Enter a valid coupon code').optional()
+    ),
 })
 
 // Logged-in, active talent or organization from its own app / device. Sends the error and returns null otherwise.
@@ -374,4 +385,132 @@ const getCurrentPlan = async (req, res) => {
     }
 }
 
-module.exports = { findPlanCustomer, billingPeriod, durationText, getPlans, comparePlans, purchasePlan, getCurrentPlan }
+const todayInIndia = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10)
+const toPaise = (amount) => Math.round(Number(amount || 0) * 100)
+const rupees = (paise) => paise / 100
+// 39980 -> "₹399.80", 188706 -> "₹1,887.06"
+const rupeeText = (paise) => `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+// "12 months" (years counted as months, as on the plan cards), "7 days", "Lifetime"
+const checkoutDuration = (plan) => {
+    if (!plan.durationValue || !DURATION_UNITS[plan.durationUnit]) return 'Lifetime'
+    if (plan.durationUnit === '1') return durationText(plan)
+    const months = plan.durationUnit === '3' ? plan.durationValue * 12 : plan.durationValue
+    return `${months} month${months === 1 ? '' : 's'}`
+}
+
+// Renewal day if bought today (India time): today + the plan's duration; end of month when that day does not exist
+const renewalDay = (plan) => {
+    if (!plan.durationValue || !DURATION_UNITS[plan.durationUnit]) return null
+    const [year, month, day] = todayInIndia().split('-').map(Number)
+    if (plan.durationUnit === '1') return new Date(Date.UTC(year, month - 1, day + plan.durationValue))
+    const months = plan.durationUnit === '3' ? plan.durationValue * 12 : plan.durationValue
+    const lastDay = new Date(Date.UTC(year, month - 1 + months + 1, 0)).getUTCDate()
+    return new Date(Date.UTC(year, month - 1 + months, Math.min(day, lastDay)))
+}
+
+// Coupon discount in paise for this amount, or { error } when the coupon cannot be used
+const couponDiscount = (coupon, amountPaise) => {
+    const today = todayInIndia()
+    if (!coupon) return { error: 'Invalid coupon code' }
+    if (coupon.validFrom && coupon.validFrom > today) return { error: 'This coupon is not active yet' }
+    if (coupon.validTo && coupon.validTo < today) return { error: 'This coupon has expired' }
+    if (coupon.couponFor === 'members' && !coupon.isMember) return { error: 'This coupon is not available for your account' }
+    const minPaise = toPaise(coupon.minAmount)
+    if (minPaise > 0 && amountPaise < minPaise) return { error: `This coupon needs a minimum amount of ${rupeeText(minPaise)}` }
+
+    let discount
+    if (coupon.couponType === 'percent') {
+        discount = Math.round((amountPaise * toPaise(coupon.discountValue)) / 10000)
+        const maxPaise = toPaise(coupon.maxDiscountAmount)
+        if (maxPaise > 0) discount = Math.min(discount, maxPaise)
+    } else {
+        discount = toPaise(coupon.discountValue)
+    }
+    return { discount: Math.min(discount, amountPaise) }
+}
+
+// Checkout "order summary" before paying: the plan, its renewal date, base price, coupon discount, GST and total.
+// GST % = the account type's registration fee setting (as for application fees); 0 when that setting is off.
+const getPlanCheckout = async (req, res) => {
+    const result = checkoutSchema.safeParse(req.body ?? {})
+    if (!result.success) return sendBadRequest(res, result.error)
+
+    const data = result.data
+
+    try {
+        const customer = await findPlanCustomer(req, res, data)
+        if (!customer) return undefined
+
+        const plan = await planModel.findActivePlan(data.plan_id, customer.customerType)
+        if (!plan) return sendError(res, 404, 'Plan not found', 'plan_id')
+        if (!isPaidPlan(plan)) return sendError(res, 409, 'This plan is free. No purchase is needed.', 'plan_id')
+        if (!(Number(plan.price) > 0)) return sendError(res, 409, 'This plan is not available for purchase yet', 'plan_id')
+
+        const [current, fee, coupon] = await Promise.all([
+            planModel.findCurrentPurchase(data.customer_id),
+            registrationFeeModel.findFeeByCustomerType(customer.customerType),
+            data.coupon_code ? planModel.findCoupon(data.coupon_code, data.customer_id) : null,
+        ])
+        if (current?.planId === plan.planId) return sendError(res, 409, 'You already have this plan', 'plan_id')
+
+        const basePaise = toPaise(plan.price)
+        let discountPaise = 0
+        if (data.coupon_code) {
+            const applied = couponDiscount(coupon, basePaise)
+            if (applied.error) return sendError(res, 400, applied.error, 'coupon_code')
+            discountPaise = applied.discount
+        }
+
+        const gstPercent = fee?.status === '1' ? Number(fee.gstPercent || 0) : 0
+        const gstPaise = Math.round(((basePaise - discountPaise) * toPaise(gstPercent)) / 10000)
+        const totalPaise = basePaise - discountPaise + gstPaise
+        const duration = checkoutDuration(plan)
+        const renewsOn = renewalDay(plan)
+
+        return res.status(200).json({
+            success: true,
+            message: coupon ? `Coupon ${coupon.couponCode} applied` : 'Order summary fetched successfully',
+            data: {
+                plan: {
+                    plan_id: plan.planId,
+                    plan_name: plan.planName,
+                    plan_title: `ANVAYA ${plan.planName}`,
+                    duration_text: duration,
+                    renewal_date: renewsOn ? isoDate(renewsOn) : null,
+                    renewal_date_text: renewsOn ? displayDate(renewsOn) : null,
+                    // "12 months · renews 6 Oct 2027"
+                    subtitle: renewsOn ? `${duration} · renews ${displayDate(renewsOn)}` : duration,
+                },
+                summary: {
+                    currency: plan.currency,
+                    duration_text: duration,
+                    base_price: rupees(basePaise),
+                    base_price_text: rupeeText(basePaise),
+                    discount: rupees(discountPaise),
+                    discount_text: discountPaise ? `-${rupeeText(discountPaise)}` : rupeeText(0),
+                    discount_label: coupon ? `Discount (${coupon.couponCode})` : 'Discount',
+                    gst_percent: gstPercent,
+                    gst_amount: rupees(gstPaise),
+                    gst_amount_text: rupeeText(gstPaise),
+                    tax_label: `Taxes (GST ${gstPercent}%)`,
+                    total: rupees(totalPaise),
+                    total_text: rupeeText(totalPaise),
+                },
+                coupon: coupon
+                    ? {
+                        coupon_code: coupon.couponCode,
+                        title: coupon.couponTitle,
+                        is_applied: 1,
+                        status_text: 'Applied',
+                        saved_text: `You save ${rupeeText(discountPaise)}`,
+                    }
+                    : {},
+            },
+        })
+    } catch (error) {
+        return handleServerError(res, error, 'Plan checkout summary')
+    }
+}
+
+module.exports = { findPlanCustomer, getPlanCheckout, billingPeriod, durationText, getPlans, comparePlans, purchasePlan, getCurrentPlan }

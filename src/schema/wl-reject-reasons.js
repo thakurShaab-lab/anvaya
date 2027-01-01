@@ -1,7 +1,6 @@
 const { mysqlTable, mysqlEnum, primaryKey, index, unique, int, smallint, varchar, datetime } = require("drizzle-orm/mysql-core");
 const { sql } = require("drizzle-orm");
 
-// Reject applicant reasons (status 1 = active, 0 = inactive)
 const wlRejectReasons = mysqlTable("wl_reject_reasons", {
 	reasonId: int("reason_id", { unsigned: true }).autoincrement().notNull(),
 	reasonName: varchar("reason_name", { length: 100 }).notNull(),

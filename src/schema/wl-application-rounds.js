@@ -1,11 +1,18 @@
-const { mysqlTable, mysqlEnum, primaryKey, unique, int, tinyint, decimal, varchar, datetime } = require("drizzle-orm/mysql-core");
+const { mysqlTable, mysqlEnum, primaryKey, unique, int, tinyint, decimal, varchar, date, time, datetime } = require("drizzle-orm/mysql-core");
 const { sql } = require("drizzle-orm");
 
 const wlApplicationRounds = mysqlTable("wl_application_rounds", {
 	applicationRoundId: int("application_round_id", { unsigned: true }).autoincrement().notNull(),
 	applicationId: int("application_id", { unsigned: true }).notNull().references(() => wlProjectApplications.applicationId, { onDelete: "cascade", onUpdate: "cascade" } ),
 	roundNumber: tinyint("round_number", { unsigned: true }).notNull(),
+	// Audition slot (calendar); slot_date NULL = the round date
+	slotDate: date("slot_date", { mode: 'string' }),
+	slotTime: time("slot_time"),
 	status: mysqlEnum(['scheduled','completed','absent']).default('scheduled').notNull(),
+	inviteStatus: mysqlEnum("invite_status", ['not_notified','notified','confirmed','reschedule_requested']).default('not_notified').notNull(),
+	rescheduleNote: varchar("reschedule_note", { length: 500 }),
+	notifiedAt: datetime("notified_at", { mode: 'string'}),
+	respondedAt: datetime("responded_at", { mode: 'string'}),
 	score: decimal({ precision: 3, scale: 1, unsigned: true }),
 	remarks: varchar({ length: 500 }),
 	createdAt: datetime("created_at", { mode: 'string'}).default(sql`(CURRENT_TIMESTAMP)`).notNull(),

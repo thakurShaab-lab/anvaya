@@ -5,6 +5,7 @@ const { wlPlanFeatures } = require('../schema/wl-plan-features')
 const { wlPlanFeatureValues } = require('../schema/wl-plan-feature-values')
 const { wlCustomerPlans } = require('../schema/wl-customer-plans')
 const { wlCustomers } = require('../schema/wl-customers')
+const { wlCoupons } = require('../schema/wl-coupons')
 
 const planFields = {
     planId: wlPlans.planId,
@@ -129,4 +130,26 @@ const purchasePlan = async (customerId, plan, payment) => db.transaction(async (
     return purchase
 })
 
-module.exports = { findActivePlans, findActivePlan, findActiveFeatures, findFeatureValues, findCurrentPurchase, purchasePlan }
+// Active coupon by code (any letter case), with whether the customer is one of its members (coupon_for = 'members')
+const findCoupon = async (couponCode, customerId) => {
+    const [coupon] = await db
+        .select({
+            couponId: wlCoupons.couponId,
+            couponCode: wlCoupons.couponCode,
+            couponTitle: wlCoupons.couponTitle,
+            couponType: wlCoupons.couponType,
+            discountValue: wlCoupons.discountValue,
+            minAmount: wlCoupons.minAmount,
+            maxDiscountAmount: wlCoupons.maxDiscountAmount,
+            couponFor: wlCoupons.couponFor,
+            validFrom: wlCoupons.validFrom,
+            validTo: wlCoupons.validTo,
+            isMember: sql`EXISTS (SELECT 1 FROM wl_coupon_members cm WHERE cm.coupon_id = ${wlCoupons.couponId} AND cm.customer_id = ${customerId})`.mapWith(Number),
+        })
+        .from(wlCoupons)
+        .where(and(eq(wlCoupons.couponCode, couponCode), eq(wlCoupons.status, 1)))
+        .limit(1)
+    return coupon || null
+}
+
+module.exports = { findCoupon, findActivePlans, findActivePlan, findActiveFeatures, findFeatureValues, findCurrentPurchase, purchasePlan }

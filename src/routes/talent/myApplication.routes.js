@@ -17,4 +17,7 @@ router.post('/application/rounds', parseFormData, requireValidDevice, requireLog
 // Audition Details: application_id, round_number (optional: the next scheduled round)
 router.post('/application/audition-details', parseFormData, requireValidDevice, requireLogin, myApplication.getAuditionDetails)
 
+// Audition slot: confirm, or request a reschedule. application_id, round_number, response (confirm | reschedule), note (optional)
+router.post('/application/audition/respond', parseFormData, requireValidDevice, requireLogin, myApplication.respondToAudition)
+
 module.exports = router

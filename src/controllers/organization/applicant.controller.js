@@ -1,14 +1,22 @@
 const { z } = require('zod')
 const logger = require('../../utils/logger')
-const { resolveImageUrl } = require('../../utils/mediaUrl')
+const env = require('../../config/env')
+const { resolveImageUrl, resolveMediaUrl } = require('../../utils/mediaUrl')
 const { fields, sendError, sendBadRequest, handleServerError, findOrganization } = require('./project.controller')
 const applicantModel = require('../../models/organization/applicant.model')
+const roundModel = require('../../models/organization/round.model')
 const { listTalentCategories } = require('../../models/talent/category.model')
+const applicationModel = require('../../models/talent/application.model')
+const portfolioModel = require('../../models/talent/portfolio.model')
+const { APPLICATION_DIR } = require('../talent/application.controller')
+const { PORTFOLIO_MEDIA_DIR } = require('../talent/portfolioMedia.controller')
 
 const { id, integer, optionalText, choice, withDefault, baseFields } = fields
 const optional = (schema) => z.preprocess((value) => (value === '' || value === null ? undefined : value), schema.optional())
 
 const STATUSES = ['applied', 'shortlisted', 'rejected']
+// Applicants screen tabs / Status filter (selected = chosen in the results)
+const LIST_STATUSES = [...STATUSES, 'selected']
 
 // Applicants screen: search + Category / Age / Location / Status filters, sort and paging (all optional)
 const listSchema = z.strictObject({
@@ -21,7 +29,7 @@ const listSchema = z.strictObject({
     max_age: optional(integer('Maximum age', 1, 100)),
     state: optionalText('State', 100),
     city: optionalText('City', 100),
-    status: optional(choice('Status', STATUSES)),
+    status: optional(choice('Status', LIST_STATUSES)),
     sort: withDefault('score', choice('Sort', ['score', 'newest'])),
     page: withDefault('1', integer('Page', 1, 100000)),
     limit: withDefault('20', integer('Limit', 1, 50)),
@@ -121,7 +129,7 @@ const listApplicants = async (req, res) => {
             data: {
                 project: { project_id: project.projectId, project_name: project.projectName, status: project.status },
                 counts,
-                filter_options: { states, statuses: STATUSES, sort: ['score', 'newest'] },
+                filter_options: { states, statuses: LIST_STATUSES, sort: ['score', 'newest'] },
                 page: data.page,
                 limit: data.limit,
                 total,
@@ -147,7 +155,7 @@ const allListSchema = z.strictObject({
     max_age: optional(integer('Maximum age', 1, 100)),
     state: optionalText('Location', 100),
     city: optionalText('City', 100),
-    status: optional(choice('Status', STATUSES)),
+    status: optional(choice('Status', LIST_STATUSES)),
     project_type: withDefault('any', choice('Project type', ['any', ...PROJECT_TYPES])),
     audition_month: optional(z.string().trim().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Audition date must be a month like 2026-11')),
     deadline_days: optional(integer('Application deadline', 1, 365)),
@@ -222,7 +230,7 @@ const listAllApplicants = async (req, res) => {
                     projects: projects.map((project) => ({ project_id: project.projectId, project_name: project.projectName })),
                     categories: categories.map((category) => ({ category_id: category.categoryId, category_name: category.categoryName })),
                     states,
-                    statuses: STATUSES,
+                    statuses: LIST_STATUSES,
                     project_types: [
                         { value: 'any', label: 'Any' },
                         { value: 'in_person', label: 'In person' },
@@ -385,4 +393,345 @@ const rejectApplicant = async (req, res) => {
     }
 }
 
-module.exports = { listApplicants, listAllApplicants, updateApplicantStatus, getRejectForm, rejectApplicant }
+// ---------- Applicant detail and Move to Next Round ----------
+
+const applicantSchema = z.strictObject({
+    ...baseFields,
+    project_id: id('Project ID'),
+    application_id: id('Application ID'),
+})
+
+const DETAIL_TABS = [
+    { key: 'profile', label: 'Profile' },
+    { key: 'portfolio', label: 'Portfolio' },
+    { key: 'application', label: 'Application' },
+    { key: 'documents', label: 'Documents' },
+    { key: 'media', label: 'Media' },
+]
+const STATUS_LABELS = { applied: 'Applied', under_review: 'Under review', shortlisted: 'Shortlisted', selected: 'Selected', rejected: 'Rejected' }
+// Applicants who can still be shortlisted, rejected or moved to the next round
+const OPEN_STATUSES = ['applied', 'under_review', 'shortlisted']
+
+// Videos and documents: null when the file is missing; photos: the "no image" picture
+const applicationFileUrl = (req, fileName) => resolveMediaUrl(req, APPLICATION_DIR, fileName, null, env.staticFileBaseUrl)
+const portfolioFileUrl = (req, fileName) => resolveMediaUrl(req, PORTFOLIO_MEDIA_DIR, fileName, null, env.staticFileBaseUrl)
+const scoreOf = (value) => (value === null || value === undefined ? null : Number(value))
+
+// The applicant's latest round (moved to), and the project round after it
+const roundProgress = (rounds) => {
+    const reached = rounds.filter((round) => round.result)
+    const current = reached.at(-1) ?? null
+    const next = rounds.find((round) => round.roundNumber > (current?.roundNumber ?? 0)) ?? null
+    return { current, next }
+}
+
+// The applicant and their rounds for the organization's project; sends the error and returns null when not found
+const loadApplicant = async (req, res, data) => {
+    if (!(await findOrganization(req, res, data))) return null
+    const project = await findProject(res, data)
+    if (!project) return null
+    const applicant = await applicantModel.findApplicantDetail(data.application_id, project.projectId)
+    if (!applicant) {
+        sendError(res, 404, 'Applicant not found for this project', 'application_id')
+        return null
+    }
+    const rounds = await applicantModel.listApplicantRounds(applicant.applicationId, project.projectId)
+    return { project, applicant, rounds }
+}
+
+// POST /project/applicant/details: Applicant detail screen (header, Profile, Portfolio, Application, Documents, Media)
+const getApplicantDetail = async (req, res) => {
+    const result = applicantSchema.safeParse(req.body ?? {})
+    if (!result.success) return sendBadRequest(res, result.error)
+    const data = result.data
+
+    try {
+        const loaded = await loadApplicant(req, res, data)
+        if (!loaded) return
+        const { project, applicant, rounds } = loaded
+
+        const [categories, skillNames, files, projectInfo, media, achievements] = await Promise.all([
+            listTalentCategories(),
+            applicantModel.findSkillNames(splitIds(applicant.skillIds)),
+            applicationModel.listFiles(applicant.applicationId),
+            applicationModel.findProjectForApplication(project.projectId),
+            portfolioModel.findPortfolioMedia(applicant.customerId),
+            portfolioModel.findAchievements(applicant.customerId),
+        ])
+        const categoryName = (categoryId) => categories.find((category) => category.categoryId === categoryId)?.categoryName ?? null
+        const talentCategories = splitIds(applicant.categoryIds).map(categoryName).filter(Boolean)
+        const skills = splitIds(applicant.skillIds).map((skillId) => skillNames.get(skillId)).filter(Boolean)
+        const name = `${applicant.firstName} ${applicant.lastName || ''}`.trim()
+        const { current, next } = roundProgress(rounds)
+        const isOpen = OPEN_STATUSES.includes(applicant.status)
+
+        // Header: "Classical Dance · 25 · Jaipur", "5 yrs exp", "R1 · 8.6"
+        const headline = talentCategories[0] ?? skills[0] ?? null
+        const roundScore = scoreOf(current?.result?.score)
+        const experienceYears = applicant.experienceYears
+
+        // Application step 2 documents: the project's list with the uploaded file
+        const documents = await Promise.all((projectInfo?.documents ?? []).map(async (document) => {
+            const file = files.find((item) => item.fileType === 'document' && String(item.documentName).trim().toLowerCase() === document.documentName.trim().toLowerCase())
+            return {
+                project_document_id: document.projectDocumentId,
+                document_name: document.documentName,
+                requirement: document.requirement,
+                status: file ? 'uploaded' : 'pending',
+                file: file
+                    ? { application_file_id: file.applicationFileId, original_name: file.originalName, file_size: file.fileSize, url: await applicationFileUrl(req, file.fileName) }
+                    : {},
+            }
+        }))
+        const uploadedDocuments = documents.filter((document) => document.status === 'uploaded').length
+
+        // Application step 3 media
+        const photos = await Promise.all(files.filter((item) => item.fileType === 'audition_photo').map(async (file) => ({
+            application_file_id: file.applicationFileId,
+            type: 'photo',
+            url: await resolveImageUrl(req, APPLICATION_DIR, file.fileName),
+        })))
+        const video = async (fileType) => {
+            const file = files.find((item) => item.fileType === fileType)
+            return file
+                ? { application_file_id: file.applicationFileId, type: 'video', duration_seconds: file.durationSeconds, url: await applicationFileUrl(req, file.fileName) }
+                : {}
+        }
+        const [introVideo, performanceVideo] = await Promise.all([video('intro_video'), video('performance_video')])
+        // Profile tab "Audition Media" row: videos first, then photos
+        const auditionMedia = [introVideo, performanceVideo].filter((item) => item.url).concat(photos)
+
+        // The talent's portfolio (photos and videos, newest first)
+        const portfolioItems = await Promise.all(media.filter((item) => item.image || item.video).reverse().map(async (item) => ({
+            id: item.id,
+            type: item.image ? 'photo' : 'video',
+            url: item.image ? await resolveImageUrl(req, PORTFOLIO_MEDIA_DIR, item.image) : await portfolioFileUrl(req, item.video),
+        })))
+
+        return res.status(200).json({
+            success: true,
+            message: 'Applicant fetched successfully',
+            data: {
+                application_id: applicant.applicationId,
+                project_id: project.projectId,
+                project_name: project.projectName,
+                status: applicant.status,
+                status_label: STATUS_LABELS[applicant.status] ?? applicant.status,
+                is_shortlisted: applicant.status === 'shortlisted',
+                header: {
+                    customer_id: applicant.customerId,
+                    name,
+                    profile_image: await resolveImageUrl(req, 'customers', applicant.profileImage),
+                    is_verified: applicant.isVerified,
+                    category: headline,
+                    age: applicant.age,
+                    city: applicant.city,
+                    subtitle: [headline, applicant.age, applicant.city].filter((value) => value !== null && value !== undefined && value !== '').join(' · '),
+                    experience_years: experienceYears,
+                    experience_text: experienceYears === null ? null : `${experienceYears} yrs exp`,
+                    score: scoreOf(applicant.score),
+                    round_number: current?.roundNumber ?? null,
+                    round_score: roundScore,
+                    round_text: current ? `R${current.roundNumber}${roundScore === null ? '' : ` · ${roundScore}`}` : null,
+                },
+                tabs: DETAIL_TABS,
+                profile: {
+                    about: applicant.biography || null,
+                    categories: talentCategories,
+                    skills,
+                    experience_label: applicant.experienceLabel,
+                    gender: applicant.gender,
+                    state: applicant.state,
+                    audition_media: auditionMedia.slice(0, 3),
+                    audition_media_count: auditionMedia.length,
+                    documents_count: { uploaded: uploadedDocuments, total: documents.length, text: `${uploadedDocuments}/${documents.length} uploaded` },
+                    achievements_count: achievements.length,
+                },
+                portfolio: { count: portfolioItems.length, items: portfolioItems },
+                application: {
+                    full_name: applicant.fullName,
+                    category_name: categoryName(applicant.applicationCategoryId),
+                    age: applicant.applicationAge,
+                    location: applicant.location,
+                    phone: applicant.phone,
+                    email: applicant.email,
+                    applied_at: applicant.appliedAt,
+                    payment_status: applicant.paymentStatus,
+                    rejection: applicant.status === 'rejected' && (applicant.rejectReason || applicant.rejectNote)
+                        ? { reason: applicant.rejectReason ?? null, note: applicant.rejectNote ?? null }
+                        : {},
+                    rounds: rounds.map((round) => ({
+                        round_number: round.roundNumber,
+                        round_name: round.roundName,
+                        round_date: round.roundDate,
+                        mode: round.mode,
+                        // not_started: not moved to this round yet
+                        status: round.result?.status ?? 'not_started',
+                        score: scoreOf(round.result?.score),
+                        remarks: round.result?.remarks ?? null,
+                    })),
+                    current_round: current ? { round_number: current.roundNumber, round_name: current.roundName } : {},
+                    next_round: next ? { round_number: next.roundNumber, round_name: next.roundName } : {},
+                },
+                documents: { uploaded_count: uploadedDocuments, total_count: documents.length, items: documents },
+                media: {
+                    audition_photos: photos,
+                    intro_video: introVideo,
+                    performance_video: performanceVideo,
+                    youtube_link: applicant.youtubeLink,
+                },
+                achievements: {
+                    count: achievements.length,
+                    items: achievements.map((item) => ({ id: item.id, title: item.title, awarded_by: item.awardedBy, year: item.year })),
+                },
+                // Buttons: Reject, Shortlist (POST /project/applicant-status), Move to Next Round
+                actions: {
+                    can_reject: isOpen,
+                    can_shortlist: isOpen && applicant.status !== 'shortlisted',
+                    can_move_next_round: isOpen && Boolean(next),
+                },
+            },
+        })
+    } catch (error) {
+        return handleServerError(res, error, 'Applicant detail')
+    }
+}
+
+// POST /project/applicant/next-round: moves the applicant to the project's next audition round
+const moveApplicantToNextRound = async (req, res) => {
+    const result = applicantSchema.safeParse(req.body ?? {})
+    if (!result.success) return sendBadRequest(res, result.error)
+    const data = result.data
+
+    try {
+        const loaded = await loadApplicant(req, res, data)
+        if (!loaded) return
+        const { project, applicant, rounds } = loaded
+
+        if (applicant.status === 'rejected') return sendError(res, 409, 'A rejected applicant cannot be moved to the next round', 'application_id')
+        if (applicant.status === 'selected') return sendError(res, 409, 'This applicant is already selected', 'application_id')
+        if (!rounds.length) return sendError(res, 409, 'This project has no audition rounds', 'project_id')
+        const { next } = roundProgress(rounds)
+        if (!next) return sendError(res, 409, 'This applicant is already in the last round', 'application_id')
+
+        // Same as Schedule Audition for one applicant: the next round with a time slot, the talent is notified
+        const round = await roundModel.findRound(project.projectId, data.customer_id, next.roundNumber)
+        const moved = await roundModel.scheduleApplicants({ projectId: project.projectId, round, applicationIds: [applicant.applicationId] })
+        if (moved.notOpen) return sendError(res, 409, 'This applicant can no longer be moved to the next round', 'application_id')
+        if (moved.full) return sendError(res, 409, `Round ${next.roundNumber} has no places left`, 'application_id')
+        logger.info('Applicant moved to next round', { projectId: project.projectId, applicationId: applicant.applicationId, round: next.roundNumber })
+
+        const after = roundProgress(await applicantModel.listApplicantRounds(applicant.applicationId, project.projectId))
+        return res.status(200).json({
+            success: true,
+            message: `${`${applicant.firstName} ${applicant.lastName || ''}`.trim()} moved to Round ${next.roundNumber}`,
+            data: {
+                application_id: applicant.applicationId,
+                project_id: project.projectId,
+                status: 'shortlisted',
+                current_round: { round_number: next.roundNumber, round_name: next.roundName },
+                next_round: after.next ? { round_number: after.next.roundNumber, round_name: after.next.roundName } : {},
+                can_move_next_round: Boolean(after.next),
+                counts: await applicantModel.countByStatus(project.projectId),
+            },
+        })
+    } catch (error) {
+        return handleServerError(res, error, 'Move to next round')
+    }
+}
+
+// ---------- Publish results ----------
+
+const resultsSchema = z.strictObject({ ...baseFields, project_id: id('Project ID') })
+
+const PUBLISH_NOTE = "Results become visible on the project page and can't be edited after 24 hours."
+const person = (row) => (row ? { customer_id: row.customerId, name: row.name } : {})
+
+// The organization's project for publishing; sends the error and returns null when not found
+const loadResultsProject = async (req, res, data) => {
+    if (!(await findOrganization(req, res, data))) return null
+    const project = await applicantModel.findResultsProject(data.project_id, data.customer_id)
+    if (!project) sendError(res, 404, 'Project not found', 'project_id')
+    return project
+}
+
+// Popup data (and the state after publishing)
+const resultsData = (project, summary) => {
+    const isPublished = Boolean(project.resultsAnnouncedAt)
+    return {
+        project_id: project.projectId,
+        project_name: project.projectName,
+        title: 'Publish results?',
+        note: PUBLISH_NOTE,
+        winner: person(summary.winner),
+        runner_up: person(summary.runnerUp),
+        selected_count: summary.selected,
+        notify_count: summary.participants,
+        notify_text: `${summary.participants} participant${summary.participants === 1 ? '' : 's'}`,
+        is_published: isPublished,
+        results_announced_at: project.resultsAnnouncedAt,
+        // Results can be changed until this time (24 hours after publishing)
+        editable_until: isPublished ? project.editableUntil : null,
+        is_editable: project.isEditable,
+        can_publish: !isPublished && project.status !== 'draft' && summary.selected > 0,
+    }
+}
+
+// POST /project/results/summary: Publish results? popup (winner, selected count, participants to notify)
+const getResultsSummary = async (req, res) => {
+    const result = resultsSchema.safeParse(req.body ?? {})
+    if (!result.success) return sendBadRequest(res, result.error)
+    const data = result.data
+
+    try {
+        const project = await loadResultsProject(req, res, data)
+        if (!project) return
+        const summary = await applicantModel.findResultsSummary(project.projectId)
+        return res.status(200).json({ success: true, message: 'Results summary fetched successfully', data: resultsData(project, summary) })
+    } catch (error) {
+        return handleServerError(res, error, 'Results summary')
+    }
+}
+
+// POST /project/results/publish: makes the results visible to talents and notifies every participant
+const publishResults = async (req, res) => {
+    const result = resultsSchema.safeParse(req.body ?? {})
+    if (!result.success) return sendBadRequest(res, result.error)
+    const data = result.data
+
+    try {
+        const project = await loadResultsProject(req, res, data)
+        if (!project) return
+        if (project.status === 'draft') return sendError(res, 409, 'Publish the project before publishing its results', 'project_id')
+        if (project.resultsAnnouncedAt) return sendError(res, 409, 'Results for this project are already published', 'project_id')
+
+        const summary = await applicantModel.findResultsSummary(project.projectId)
+        if (!summary.selected) return sendError(res, 400, 'Select at least one applicant before publishing the results', 'project_id')
+
+        if (!(await applicantModel.publishResults(project.projectId, data.customer_id))) {
+            return sendError(res, 409, 'Results for this project are already published', 'project_id')
+        }
+        logger.info('Project results published', { projectId: project.projectId, notified: summary.participants })
+
+        const published = await applicantModel.findResultsProject(project.projectId, data.customer_id)
+        return res.status(200).json({
+            success: true,
+            message: `Results published. ${summary.participants} participant${summary.participants === 1 ? '' : 's'} notified.`,
+            data: resultsData(published, summary),
+        })
+    } catch (error) {
+        return handleServerError(res, error, 'Publish results')
+    }
+}
+
+module.exports = {
+    listApplicants,
+    listAllApplicants,
+    updateApplicantStatus,
+    getRejectForm,
+    rejectApplicant,
+    getApplicantDetail,
+    moveApplicantToNextRound,
+    getResultsSummary,
+    publishResults,
+}

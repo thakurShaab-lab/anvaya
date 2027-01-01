@@ -9,6 +9,7 @@ const { wlProjectApplications } = require('../../schema/wl-project-applications'
 const { wlApplicationStatusHistory } = require('../../schema/wl-application-status-history')
 const { wlRejectReasons } = require('../../schema/wl-reject-reasons')
 const { wlProjectRounds } = require('../../schema/wl-project-rounds')
+const { wlApplicationRounds } = require('../../schema/wl-application-rounds')
 const { createNotifications } = require('../notification.model')
 
 const applicantName = sql`TRIM(CONCAT(${wlCustomers.firstName}, ' ', ${wlCustomers.lastName}))`
@@ -123,6 +124,7 @@ const countByStatus = async (scope) => {
             applied: sql`COALESCE(SUM(${wlProjectApplications.status} = 'applied'), 0)`.mapWith(Number),
             shortlisted: sql`COALESCE(SUM(${wlProjectApplications.status} = 'shortlisted'), 0)`.mapWith(Number),
             rejected: sql`COALESCE(SUM(${wlProjectApplications.status} = 'rejected'), 0)`.mapWith(Number),
+            selected: sql`COALESCE(SUM(${wlProjectApplications.status} = 'selected'), 0)`.mapWith(Number),
         })
         .from(wlProjectApplications)
         .innerJoin(wlProjects, eq(wlProjects.projectId, wlProjectApplications.projectId))
@@ -190,6 +192,159 @@ const findAuditionMonths = async (organizationId) => {
         .orderBy(sql`1`)
     return rows.map((row) => row.month)
 }
+
+// ---------- Applicant detail ----------
+
+// One applicant of the organization's project: the talent's profile and the application, or null
+const findApplicantDetail = async (applicationId, projectId) => {
+    const [row] = await applicantsQuery({
+        applicationId: wlProjectApplications.applicationId,
+        projectId: wlProjects.projectId,
+        projectName: wlProjects.projectName,
+        customerId: wlCustomers.customerId,
+        firstName: wlCustomers.firstName,
+        lastName: wlCustomers.lastName,
+        profileImage: wlCustomers.profileImage,
+        biography: wlCustomers.biography,
+        gender: wlCustomers.gender,
+        age: sql`${applicantAge}`.mapWith((value) => (value === null ? null : Number(value))),
+        city: wlCustomers.city,
+        state: wlCustomers.state,
+        isVerified: sql`COALESCE(${wlCustomers.verificationStatus} = 'verified', 0)`.mapWith((value) => Number(value) === 1),
+        categoryIds: wlPortfolio.skillCatId,
+        skillIds: wlPortfolio.skillId,
+        experienceLabel: wlExperienceLevels.experienceLabel,
+        experienceYears: wlExperienceLevels.minYears,
+        status: wlProjectApplications.status,
+        score: wlProjectApplications.score,
+        resultPosition: wlProjectApplications.resultPosition,
+        paymentStatus: wlProjectApplications.paymentStatus,
+        appliedAt: wlProjectApplications.appliedAt,
+        fullName: wlProjectApplications.fullName,
+        applicationCategoryId: wlProjectApplications.categoryId,
+        applicationAge: wlProjectApplications.age,
+        location: wlProjectApplications.location,
+        phone: wlProjectApplications.phone,
+        email: wlProjectApplications.email,
+        youtubeLink: wlProjectApplications.youtubeLink,
+        rejectNote: wlProjectApplications.rejectNote,
+        rejectReason: sql`(SELECT reject_reason.reason_name FROM wl_reject_reasons AS reject_reason
+            WHERE reject_reason.reason_id = wl_project_applications.reject_reason_id)`,
+    })
+        .where(and(eq(wlProjectApplications.applicationId, applicationId), ...scopeConditions({ projectId })))
+        .limit(1)
+    return row || null
+}
+
+// The project's audition rounds with this applicant's round (null when not moved to that round yet)
+const listApplicantRounds = async (applicationId, projectId) => {
+    const [rounds, results] = await Promise.all([
+        db.select({
+            roundNumber: wlProjectRounds.roundNumber,
+            roundName: wlProjectRounds.roundName,
+            roundDate: wlProjectRounds.roundDate,
+            mode: wlProjectRounds.mode,
+        })
+            .from(wlProjectRounds)
+            .where(eq(wlProjectRounds.projectId, projectId))
+            .orderBy(asc(wlProjectRounds.roundNumber)),
+        db.select({
+            roundNumber: wlApplicationRounds.roundNumber,
+            status: wlApplicationRounds.status,
+            score: wlApplicationRounds.score,
+            remarks: wlApplicationRounds.remarks,
+        })
+            .from(wlApplicationRounds)
+            .where(eq(wlApplicationRounds.applicationId, applicationId)),
+    ])
+    return rounds.map((round) => ({ ...round, result: results.find((item) => item.roundNumber === round.roundNumber) ?? null }))
+}
+
+// ---------- Publish results ----------
+
+// The project's results announcement date (and its edit window) for the organization's project, or null
+const findResultsProject = async (projectId, customerId) => {
+    const [project] = await db
+        .select({
+            projectId: wlProjects.projectId,
+            projectName: wlProjects.projectName,
+            status: wlProjects.status,
+            resultsAnnouncedAt: wlProjects.resultsAnnouncedAt,
+            // Results can be changed for 24 hours after publishing
+            editableUntil: sql`DATE_ADD(${wlProjects.resultsAnnouncedAt}, INTERVAL 24 HOUR)`.mapWith(String),
+            isEditable: sql`(${wlProjects.resultsAnnouncedAt} IS NULL OR NOW() < DATE_ADD(${wlProjects.resultsAnnouncedAt}, INTERVAL 24 HOUR))`
+                .mapWith((value) => Number(value) === 1),
+        })
+        .from(wlProjects)
+        .where(and(eq(wlProjects.projectId, projectId), eq(wlProjects.customerId, customerId)))
+        .limit(1)
+    return project || null
+}
+
+// Publish results popup: the winner (and runner-up), how many are selected, how many participants are notified
+const findResultsSummary = async (projectId) => {
+    const person = (position) => db
+        .select({ customerId: wlCustomers.customerId, name: applicantName })
+        .from(wlProjectApplications)
+        .innerJoin(wlCustomers, eq(wlCustomers.customerId, wlProjectApplications.customerId))
+        .where(and(eq(wlProjectApplications.projectId, projectId), submittedApplication, eq(wlProjectApplications.resultPosition, position)))
+        .orderBy(asc(wlProjectApplications.applicationId))
+        .limit(1)
+    const [[winner], [runnerUp], [counts]] = await Promise.all([
+        person('winner'),
+        person('runner_up'),
+        db.select({
+            participants: sql`COUNT(*)`.mapWith(Number),
+            selected: sql`COALESCE(SUM(${wlProjectApplications.status} = 'selected'), 0)`.mapWith(Number),
+        })
+            .from(wlProjectApplications)
+            .where(and(eq(wlProjectApplications.projectId, projectId), submittedApplication)),
+    ])
+    return { winner: winner || null, runnerUp: runnerUp || null, selected: counts.selected, participants: counts.participants }
+}
+
+// Result notification of each participant
+const RESULT_NOTIFICATIONS = {
+    winner: ["Congratulations! You're the Winner", 'You won. See the results.'],
+    runner_up: ["Congratulations! You're the Runner Up", 'You are the runner up. See the results.'],
+    selected: ["Congratulations! You've Been Selected", 'You have been selected. See the results.'],
+    not_selected: ['Results announced', 'Results are out. Thank you for performing.'],
+}
+
+// Publishes the results (results_announced_at = now) and notifies every participant, all or nothing.
+// False when the results were already published or the project is a draft.
+const publishResults = async (projectId, customerId) => db.transaction(async (tx) => {
+    const [result] = await tx
+        .update(wlProjects)
+        .set({ resultsAnnouncedAt: sql`NOW()` })
+        .where(and(
+            eq(wlProjects.projectId, projectId),
+            eq(wlProjects.customerId, customerId),
+            sql`${wlProjects.resultsAnnouncedAt} IS NULL`,
+            sql`${wlProjects.status} <> 'draft'`,
+        ))
+    if (result.affectedRows === 0) return false
+
+    const [project] = await tx.select({ projectName: wlProjects.projectName }).from(wlProjects).where(eq(wlProjects.projectId, projectId))
+    const participants = await tx
+        .select({ customerId: wlProjectApplications.customerId, status: wlProjectApplications.status, position: wlProjectApplications.resultPosition })
+        .from(wlProjectApplications)
+        .where(and(eq(wlProjectApplications.projectId, projectId), submittedApplication))
+
+    await createNotifications(participants.map((participant) => {
+        const key = participant.position ?? (participant.status === 'selected' ? 'selected' : 'not_selected')
+        const [title, message] = RESULT_NOTIFICATIONS[key]
+        return {
+            customerId: participant.customerId,
+            type: 'result',
+            title,
+            message: `${project.projectName} · ${message}`,
+            referenceType: 'project',
+            referenceId: projectId,
+        }
+    }), tx)
+    return true
+})
 
 // Reject screen: active reasons in screen order
 const listRejectReasons = () => db
@@ -284,6 +439,11 @@ module.exports = {
     updateApplicationStatus,
     listOrganizationProjects,
     findAuditionMonths,
+    findApplicantDetail,
+    listApplicantRounds,
+    findResultsProject,
+    findResultsSummary,
+    publishResults,
     listRejectReasons,
     findRejectReason,
     findRejectApplicant,

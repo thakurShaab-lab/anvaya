@@ -813,7 +813,7 @@ module.exports = {
     listProjects,
     closeProject,
     // Shared with the applicants APIs
-    fields: { id, integer, optionalText, choice, withDefault, baseFields },
+    fields: { id, integer, text, optionalText, choice, withDefault, dateField, baseFields },
     projectStage,
     STAGE_LABELS,
     sendError,
